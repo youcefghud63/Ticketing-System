@@ -55,6 +55,7 @@ test("reporter registration starts without project access and CSRF protects writ
 });
 
 test("board supports keyboard moves and stays navigable on mobile in dark mode",async({page})=>{
+  await page.emulateMedia({reducedMotion:"reduce"});
   await login(page);
   const move=page.getByRole("button",{name:"Move WEB-2",exact:true});
   const statuses=["Backlog","To Do","In Progress","In Review","Done"];
@@ -62,10 +63,13 @@ test("board supports keyboard moves and stays navigable on mobile in dark mode",
   const index=statuses.findIndex(status=>status+" column"===current);
   const direction=index===statuses.length-1?-1:1;
   await move.focus();
+  const target=page.getByRole("region",{name:statuses[index+direction]+" column"});
   await page.keyboard.press("Space");
+  await expect(move).toHaveAttribute("aria-pressed","true");
   await page.keyboard.press(direction===1?"ArrowRight":"ArrowLeft");
+  await expect(target).toHaveClass(/drop-target/);
   await page.keyboard.press("Space");
-  await expect(page.getByRole("region",{name:statuses[index+direction]+" column"}).getByRole("button",{name:"Move WEB-2",exact:true})).toBeVisible();
+  await expect(target.getByRole("button",{name:"Move WEB-2",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"User menu"}).click();
   await page.getByRole("button",{name:"Dark mode"}).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
