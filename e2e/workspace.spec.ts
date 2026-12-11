@@ -1,4 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./support/test";
+import { makePdf } from "./support/data";
 
 async function login(page:Page,email="alex@orbit.test"){
   await page.goto("/");
@@ -102,7 +104,7 @@ test("project API records sprint, ticket, attachment and archival changes",async
   const child=await childResponse.json(), ticketPath="/api/tickets/"+child.id;
   expect([parent.number,child.number]).toEqual([1,2]);
   expect((await page.request.post(ticketPath+"/links",{headers,data:{targetId:parent.id,kind:"blocked by"}})).status()).toBe(204);
-  expect((await page.request.post(ticketPath+"/attachments",{headers,multipart:{file:{name:"notes.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4\n")}}})).status()).toBe(204);
+  expect((await page.request.post(ticketPath+"/attachments",{headers,multipart:{file:{name:"notes.pdf",mimeType:"application/pdf",buffer:makePdf()}}})).status()).toBe(204);
   expect((await page.request.post(ticketPath+"/attachments",{headers,multipart:{file:{name:"notes.pdf",mimeType:"application/pdf",buffer:Buffer.from("plain text")}}})).status()).toBe(415);
   const detail=await (await page.request.get(ticketPath)).json();
   expect(detail.parent.id).toBe(parent.id);

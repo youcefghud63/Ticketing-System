@@ -1,0 +1,51 @@
+# Orbit safety-net tests
+
+The tests run the existing Express application and Chromium against SQLite. Test data can be inserted directly to build controlled fixtures. Assertions read actual HTTP responses, browser state, download bytes, persisted records, or observed SQL from the running app. No application source changes were needed.
+
+## Run
+
+```sh
+npm ci
+npm run build
+npm test
+npx playwright install chromium
+npm run e2e
+```
+
+The Playwright worker fixture creates a fresh temporary SQLite database and starts its own Express process on a free loopback port. Special production, time-boundary, and SQL-trace cases create a separate server and database. Teardown stops the process and removes its database directory. The suite serves the compiled web bundle, so build it first. GitHub Actions runs the build, unit tests, and the entire Playwright suite, including the expected failures.
+
+## Coverage
+
+- **T1:** All 42 method/path entries from the audit route map, including anonymous and authenticated calls, a non-member, Reporter, Developer, Project Manager, and Admin. Additional cases cover project membership for managers, ownership of comments/views/notifications, cross-project IDs in paths and payloads, and archived project writes. Public auth routes are exercised separately so actor testing does not exhaust the login limit on the main test server.
+- **T2:** Valid PNG and PDF round trips, malformed/truncated files, spoofed MIME, oversized and multi-file uploads, and production cookie flags. The session test covers registration, failed access without a session, CSRF, logout, and signing in again.
+- **T3/T4:** 53-ticket pagination through API and Chromium, navigation with selection, saved-view deletion, member removal, notification pagination, completed and boundary-date overdue behavior, CSV escaping, and project-scoped metrics and dashboard totals.
+- **T5:** Temporary database files are scoped to a Playwright worker or dedicated scenario and cleaned up on teardown. No suite writes to the application database.
+
+## Known failures
+
+Each case still runs. Playwright's `test.fail` annotation is set after fixture and workflow checks, immediately before the desired behavior is asserted. An unexpected pass fails CI and tells you to remove the annotation once the fix is in place.
+
+| Audit ID | Test | Verified current behavior |
+| --- | --- | --- |
+| B7 | `e2e/workflow-safety.spec.ts` | Editing a project name removes a member beyond the first 1,000 directory entries and clears their ticket assignment. |
+| B1 | `e2e/workflow-safety.spec.ts` | Switching from List page 2 with a selection to a one-page Backlog does not show its ticket. The expected behavior also clears selection. |
+| B2 | `e2e/workflow-safety.spec.ts` | The deleted view is removed server-side and the selector resets. The old filter still hides the low-priority ticket. |
+| B3 | `e2e/workflow-safety.spec.ts`, two cases | The overdue filter includes a completed ticket. At a fixed UTC/Los Angeles day boundary, API inclusion disagrees with the browser's overdue indicator. |
+| S1 | `e2e/security.spec.ts` | A freshly initialized production-mode database can be seeded with the demo admin, and login returns HTTP 200. |
+| S2 | `e2e/security.spec.ts`, two cases | A bare PNG signature and a PDF header without a document are accepted and stored. |
+| S7 | `e2e/security.spec.ts` | A valid test upload that is already in flight returns HTTP 204 after its requester loses project access. |
+| P1 | `e2e/security.spec.ts` | A repeated notification read prepares 58 SQL statements after five due tickets are added. The budget in this fixture is 33. |
+
+## Mutation evidence
+
+Five samples were rerun in a disposable copy. Each temporary mutation caused the matching test to exit **1** with an assertion failure. Restoring the original bytes and rerunning the same test exited **0** with one pass. The disposable copy was removed.
+
+| Test | Temporary change | What failed |
+| --- | --- | --- |
+| T1 unauthenticated identity | Return 403 instead of 401 for a missing session | The anonymous assertion received 403 and expected 401. |
+| T2 upload limit | Raise the limit from 10 MiB to 11 MiB | The oversized upload returned 204 instead of 413. |
+| T3 ticket pagination | Reduce the ticket page size from 50 to 49 | The ordered first page no longer matched its 50 expected IDs. |
+| T4 CSV escaping | Remove formula-prefix handling | The exported cell no longer contained the expected protective apostrophe. |
+| T4 project metrics | Remove project scope from the metrics query | The response returned more than the two expected project rows. |
+
+Local verification completed with 3 passing Vitest tests and 90 Playwright cases. The Playwright result contained 80 ordinary passes and 10 expected failures, with zero unexpected failures or skips.
