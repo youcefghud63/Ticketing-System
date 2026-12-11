@@ -1,0 +1,86 @@
+import type { Router } from "express";
+import { z } from "zod";
+import { color, name, projectInput, projectPatch, roles } from "../shared/model";
+import { activity, admins, check, db, managers, param, person, projectAccess, scope, takePage } from "./core";
+
+const directory = {members:{include:{user:{select:person}}},labels:true,sprints:true} as const;
+export function registerProjects(api:Router) {
+  api.get("/projects",async(req,res)=>res.json(await db.project.findMany({where:scope(req.actor),orderBy:[{archived:"asc"},{name:"asc"}],include:directory})));
+  api.get("/people",async(req,res)=>{
+    managers(req);
+    res.json(await db.user.findMany({select:person,orderBy:{name:"asc"},take:1000}));
+  });
+  api.post("/projects",async(req,res)=>{
+    managers(req);
+    const {memberIds,...data}=projectInput.parse(req.body);
+    const members=[...new Set([...memberIds,req.actor.id])];
+    check(await db.user.count({where:{id:{in:members}}})===members.length,400,"Select existing project members.");
+    const project=await db.$transaction(async tx=>{
+      const project=await tx.project.create({data:{...data,members:{create:members.map(userId=>({userId}))}},include:directory});
+      await activity(tx,req.actor.id,"Created project",{project:project.key});
+      return project;
+    });
+    res.status(201).json(project);
+  });
+  api.patch("/projects/:projectId",async(req,res)=>{
+    managers(req);
+    const id=param(req.params.projectId);
+    const previous=await projectAccess(req.actor,id);
+    const {memberIds,...fields}=projectPatch.parse(req.body);
+    const ids=memberIds && [...new Set([...memberIds,req.actor.id])];
+    if(ids) check(await db.user.count({where:{id:{in:ids}}})===ids.length,400,"Select existing project members.");
+    const result=await db.$transaction(async tx=>{
+      if(ids) {
+        await tx.ticket.updateMany({where:{projectId:id,assigneeId:{notIn:ids}},data:{assigneeId:null}});
+        await tx.watch.deleteMany({where:{ticket:{projectId:id},userId:{notIn:ids}}});
+      }
+      const updated=await tx.project.update({where:{id},data:{...fields,...(ids?{members:{deleteMany:{},create:ids.map(userId=>({userId}))}}:{})},include:directory});
+      await activity(tx,req.actor.id,"Updated project",{project:previous.key,fields:Object.keys(req.body)});
+      return updated;
+    });
+    res.json(result);
+  });
+  api.post("/projects/:projectId/labels",async(req,res)=>{
+    managers(req);
+    const projectId=param(req.params.projectId);
+    await projectAccess(req.actor,projectId,true);
+    res.status(201).json(await db.label.create({data:{...z.object({name,color}).parse(req.body),projectId}}));
+  });
+  api.patch("/projects/:projectId/labels/:labelId",async(req,res)=>{
+    managers(req);
+    const projectId=param(req.params.projectId), id=param(req.params.labelId);
+    await projectAccess(req.actor,projectId,true);
+    check(await db.label.findFirst({where:{id,projectId}}),404,"Label not found.");
+    res.json(await db.label.update({where:{id},data:z.object({name,color}).partial().parse(req.body)}));
+  });
+  api.delete("/projects/:projectId/labels/:labelId",async(req,res)=>{
+    managers(req);
+    const projectId=param(req.params.projectId);
+    await projectAccess(req.actor,projectId,true);
+    check((await db.label.deleteMany({where:{id:param(req.params.labelId),projectId}})).count,404,"Label not found.");
+    res.sendStatus(204);
+  });
+  api.get("/admin/users",async(req,res)=>{
+    admins(req);
+    const page=takePage(req.query.page);
+    res.json(await db.user.findMany({select:person,orderBy:{name:"asc"},skip:50*(page-1),take:50}));
+  });
+  api.patch("/admin/users/:userId",async(req,res)=>{
+    admins(req);
+    const id=param(req.params.userId), {role}=z.object({role:z.enum(roles)}).parse(req.body);
+    check(req.actor.id!==id,409,"You cannot change your own role.");
+    const updated=await db.$transaction(async tx=>{
+      const previous=await tx.user.findUnique({where:{id},select:person});
+      check(previous,404,"User not found.");
+      const user=await tx.user.update({where:{id},data:{role},select:person});
+      await activity(tx,req.actor.id,"Changed user role",{user:user.email,from:previous.role,to:role});
+      return user;
+    });
+    res.json(updated);
+  });
+  api.get("/admin/audit",async(req,res)=>{
+    admins(req);
+    const page=takePage(req.query.page);
+    res.json(await db.activity.findMany({orderBy:{id:"desc"},include:{actor:{select:person}},skip:50*(page-1),take:50}));
+  });
+}
