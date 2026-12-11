@@ -31,6 +31,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npm test
+      - name: Unit tests
+        run: npm test
       - run: npx playwright install --with-deps chromium
-      - run: npm run e2e
+      - name: API, browser, and expected-failure regression tests
+        run: npm run e2e

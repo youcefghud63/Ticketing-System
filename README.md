@@ -66,7 +66,7 @@ npx playwright install chromium
 npm run e2e
 ```
 
-GitHub Actions runs the build, three unit tests, and five browser/API tests on pull requests and pushes to `main`. Stop the development server before running the browser tests so ports 5173 and 3001 are available.
+GitHub Actions runs the build, unit tests, and browser/API regression tests on pull requests and pushes to `main`. Browser tests start their own local server and disposable SQLite database. See [TESTS.md](TESTS.md) for coverage and expected failures.
 
 ## Production build
 
