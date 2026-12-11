@@ -1,0 +1,96 @@
+import express from "express";
+import cookieParser from "cookie-parser";
+import { rateLimit } from "express-rate-limit";
+import helmet from "helmet";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { Prisma } from "../generated/prisma/client";
+import { z } from "zod";
+import { credentials, name } from "../shared/model";
+import { db, person, HttpError, check } from "./core";
+import { registerProjects } from "./projects";
+import { registerTickets } from "./tickets";
+import { registerWorkspace } from "./workspace";
+
+const app = express();
+const api = express.Router();
+const production = process.env.NODE_ENV==="production";
+const secret = process.env.JWT_SECRET ?? randomBytes(48).toString("hex");
+if (production && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length<32)) throw new Error("Set JWT_SECRET to at least 32 characters.");
+const cookie = { httpOnly:true, secure:production, sameSite:"strict" as const, path:"/api" };
+app.disable("x-powered-by");
+app.use(helmet({contentSecurityPolicy:{directives:{styleSrc:["'self'","'unsafe-inline'"]}}}));
+app.use("/api",express.json({limit:"256kb"}),cookieParser(),api);
+
+api.get("/auth/csrf",(req,res)=>{
+  const existing: unknown = req.cookies.orbit_csrf;
+  const token = typeof existing==="string" && /^[a-f0-9]{64}$/.test(existing) ? existing : randomBytes(32).toString("hex");
+  res.cookie("orbit_csrf",token,cookie).set("Cache-Control","no-store").json({token});
+});
+api.use((req,res,next)=>{
+  res.set("Cache-Control","no-store");
+  if (["GET","HEAD","OPTIONS"].includes(req.method)) return next();
+  const token = req.get("X-CSRF-Token");
+  const expected: unknown = req.cookies.orbit_csrf;
+  check(typeof token==="string" && typeof expected==="string" && token.length===64 && /^[a-f0-9]{64}$/.test(token) && /^[a-f0-9]{64}$/.test(expected) && timingSafeEqual(Buffer.from(token),Buffer.from(expected)),403,"Refresh the page and try again.");
+  next();
+});
+const authLimit = rateLimit({windowMs:15*60_000,limit:20,standardHeaders:"draft-8",legacyHeaders:false,message:{error:"Too many sign-in attempts. Try again later."}});
+const session = (id:number) => jwt.sign({sub:String(id)},secret,{algorithm:"HS256",expiresIn:"12h"});
+api.post("/auth/register",authLimit,async(req,res)=>{
+  const input = credentials.extend({name}).parse(req.body);
+  const user = await db.user.create({data:{email:input.email,name:input.name,preferences:{},password:await bcrypt.hash(input.password,12)},select:person});
+  res.cookie("orbit_session",session(user.id),{...cookie,maxAge:43_200_000}).status(201).json(user);
+});
+const dummyHash = bcrypt.hash("unused-dummy-password",12);
+api.post("/auth/login",authLimit,async(req,res)=>{
+  const input = credentials.parse(req.body);
+  const user = await db.user.findUnique({where:{email:input.email},select:{...person,password:true}});
+  const valid = await bcrypt.compare(input.password,user?.password ?? await dummyHash);
+  check(user && valid,401,"Email or password is incorrect.");
+  const {password:_,...safe} = user;
+  res.cookie("orbit_session",session(safe.id),{...cookie,maxAge:43_200_000}).json(safe);
+});
+api.post("/auth/logout",(_req,res)=>res.clearCookie("orbit_session",cookie).sendStatus(204));
+api.use(async(req,_res,next)=>{
+  let subject: string | undefined;
+  try {
+    const session = jwt.verify(req.cookies.orbit_session ?? "",secret,{algorithms:["HS256"]});
+    if (typeof session!=="string") subject=session.sub;
+  } catch { /* Invalid and expired sessions are unauthenticated. */ }
+  check(subject,401,"Sign in to continue.");
+  const actor = await db.user.findUnique({where:{id:Number(subject)},select:person});
+  check(actor,401,"Sign in to continue.");
+  req.actor=actor;
+  next();
+});
+api.get("/auth/me",(req,res)=>res.json(req.actor));
+registerProjects(api);
+registerTickets(api);
+registerWorkspace(api);
+api.use((_req,_res,next)=>next(new HttpError(404,"Endpoint not found.")));
+
+const dist=resolve("dist");
+if(existsSync(dist)) {
+  app.use(express.static(dist));
+  app.get("/{*path}",(_req,res)=>res.sendFile(resolve(dist,"index.html")));
+}
+app.use(((err, _req,res,_next)=>{
+  if(err instanceof HttpError) return res.status(err.status).json({error:err.message});
+  if(err instanceof z.ZodError) return res.status(400).json({error:err.issues.map(issue=>[issue.path.join("."),issue.message].filter(Boolean).join(": ")).join(". ")});
+  if(err instanceof Prisma.PrismaClientKnownRequestError && err.code==="P2002") return res.status(409).json({error:"That value is already in use."});
+  if(err instanceof Error && "status" in err && err.status===400) return res.status(400).json({error:"Malformed request body."});
+  if(err instanceof Error && "code" in err && err.code==="LIMIT_FILE_SIZE") return res.status(413).json({error:"Files must be 10 MB or smaller."});
+  if(err instanceof Error && "code" in err && typeof err.code==="string" && err.code.startsWith("LIMIT_")) return res.status(400).json({error:"Upload one file at a time."});
+  if(err instanceof Error && "status" in err && err.status===413) return res.status(413).json({error:"Request is too large."});
+  console.error(err);
+  res.status(500).json({error:"Something went wrong. Try again."});
+}) as express.ErrorRequestHandler);
+const port = Number(process.env.PORT ?? 3001);
+app.listen(port,"127.0.0.1",error=>{
+  if (error) { console.error(error); process.exitCode=1; return; }
+  console.log("Orbit ready at http://127.0.0.1:"+port);
+});

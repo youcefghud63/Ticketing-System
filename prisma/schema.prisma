@@ -1,0 +1,177 @@
+generator client {
+  provider = "prisma-client"
+  output = "../generated/prisma"
+}
+datasource db {
+  provider = "sqlite"
+}
+model User {
+  id Int @id @default(autoincrement())
+  email String @unique
+  name String
+  password String
+  role String @default("Reporter")
+  preferences Json
+  members Member[]
+  reported Ticket[] @relation("Reporter")
+  assigned Ticket[] @relation("Assignee")
+  comments Comment[]
+  watches Watch[]
+  notices Notice[]
+  views SavedView[]
+  activity Activity[]
+}
+model Project {
+  id Int @id @default(autoincrement())
+  key String @unique
+  name String
+  description String @default("")
+  color String
+  archived Boolean @default(false)
+  sequence Int @default(0)
+  members Member[]
+  tickets Ticket[]
+  labels Label[]
+  sprints Sprint[]
+  views SavedView[]
+}
+model Member {
+  projectId Int
+  userId Int
+  project Project @relation(fields:[projectId], references:[id], onDelete:Cascade)
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+  @@id([projectId,userId])
+  @@index([userId])
+}
+model Label {
+  id Int @id @default(autoincrement())
+  projectId Int
+  project Project @relation(fields:[projectId], references:[id], onDelete:Cascade)
+  name String
+  color String
+  tickets Ticket[]
+  @@unique([projectId,name])
+}
+model Sprint {
+  id Int @id @default(autoincrement())
+  projectId Int
+  project Project @relation(fields:[projectId], references:[id], onDelete:Cascade)
+  name String
+  status String @default("Planned")
+  startsAt DateTime
+  endsAt DateTime
+  startedAt DateTime?
+  completedAt DateTime?
+  tickets Ticket[]
+  @@index([projectId,status])
+}
+model Ticket {
+  id Int @id @default(autoincrement())
+  projectId Int
+  project Project @relation(fields:[projectId], references:[id], onDelete:Cascade)
+  number Int
+  title String
+  description String @default("")
+  type String
+  status String
+  priority String
+  rank Int
+  dueDate DateTime?
+  estimate Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  resolvedAt DateTime?
+  assigneeId Int?
+  assignee User? @relation("Assignee", fields:[assigneeId], references:[id])
+  reporterId Int
+  reporter User @relation("Reporter", fields:[reporterId], references:[id])
+  parentId Int?
+  parent Ticket? @relation("Subtasks", fields:[parentId], references:[id], onDelete:SetNull)
+  subtasks Ticket[] @relation("Subtasks")
+  sprintId Int?
+  sprint Sprint? @relation(fields:[sprintId], references:[id], onDelete:SetNull)
+  labels Label[]
+  comments Comment[]
+  attachments Attachment[]
+  watches Watch[]
+  activity Activity[]
+  outgoing TicketLink[] @relation("Outgoing")
+  incoming TicketLink[] @relation("Incoming")
+  notices Notice[]
+  @@unique([projectId,number])
+  @@index([projectId,status,rank])
+  @@index([assigneeId,updatedAt])
+  @@index([sprintId])
+  @@index([dueDate])
+}
+model TicketLink {
+  sourceId Int
+  targetId Int
+  kind String
+  source Ticket @relation("Outgoing", fields:[sourceId], references:[id], onDelete:Cascade)
+  target Ticket @relation("Incoming", fields:[targetId], references:[id], onDelete:Cascade)
+  @@id([sourceId,targetId,kind])
+  @@index([targetId])
+}
+model Comment {
+  id Int @id @default(autoincrement())
+  ticketId Int
+  ticket Ticket @relation(fields:[ticketId], references:[id], onDelete:Cascade)
+  authorId Int
+  author User @relation(fields:[authorId], references:[id])
+  body String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([ticketId,createdAt])
+}
+model Attachment {
+  id Int @id @default(autoincrement())
+  ticketId Int
+  ticket Ticket @relation(fields:[ticketId], references:[id], onDelete:Cascade)
+  name String
+  mime String
+  data Bytes
+  size Int
+  @@index([ticketId])
+}
+model Watch {
+  ticketId Int
+  userId Int
+  ticket Ticket @relation(fields:[ticketId], references:[id], onDelete:Cascade)
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+  @@id([ticketId,userId])
+}
+model Activity {
+  id Int @id @default(autoincrement())
+  ticketId Int?
+  ticket Ticket? @relation(fields:[ticketId], references:[id], onDelete:SetNull)
+  actorId Int
+  actor User @relation(fields:[actorId], references:[id])
+  action String
+  detail Json
+  createdAt DateTime @default(now())
+  @@index([ticketId,createdAt])
+}
+model Notice {
+  id Int @id @default(autoincrement())
+  userId Int
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+  ticketId Int
+  ticket Ticket @relation(fields:[ticketId], references:[id], onDelete:Cascade)
+  kind String
+  message String
+  dedupe String? @unique
+  read Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@index([userId,read,createdAt])
+}
+model SavedView {
+  id Int @id @default(autoincrement())
+  userId Int
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+  projectId Int
+  project Project @relation(fields:[projectId], references:[id], onDelete:Cascade)
+  name String
+  filters Json
+  @@unique([userId,projectId,name])
+}

@@ -1,0 +1,8 @@
+import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+const chartStyle={background:"var(--surface)",border:"1px solid var(--border)",borderRadius:8,color:"var(--text)"};
+export default function Bars({data}:{data:{name:string;count:number}[]}){
+  return <ResponsiveContainer width="100%" height={225}><BarChart data={data} margin={{left:-22,right:8,top:14}}><CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="4 4"/><XAxis dataKey="name" tick={{fill:"var(--muted)",fontSize:11}} tickLine={false} axisLine={false}/><YAxis allowDecimals={false} tick={{fill:"var(--muted)",fontSize:11}} tickLine={false} axisLine={false}/><Tooltip contentStyle={chartStyle} labelStyle={{color:"var(--text)"}} cursor={{fill:"var(--surface-raised)"}}/><Bar dataKey="count" name="Tickets" fill="var(--accent)" radius={[4,4,0,0]}/></BarChart></ResponsiveContainer>;
+}
+export function Lines({data,keys}:{data:Record<string,string|number>[];keys:string[]}) {
+  return <ResponsiveContainer width="100%" height={225}><LineChart data={data} margin={{left:-20,right:14,top:12}}><CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="4 4"/><XAxis dataKey="name" tick={{fill:"var(--muted)",fontSize:11}} tickLine={false}/><YAxis allowDecimals={false} tick={{fill:"var(--muted)",fontSize:11}} tickLine={false}/><Tooltip contentStyle={chartStyle}/><Legend/>{keys.map((key,index)=><Line key={key} type="monotone" dataKey={key} stroke={index?"var(--chart-secondary)":"var(--accent)"} strokeWidth={2} strokeDasharray={index?"6 4":undefined} dot={false}/>)}</LineChart></ResponsiveContainer>;
+}
