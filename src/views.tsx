@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Activity, ArrowUpRight, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleDot, Plus, Timer, Trash2 } from "lucide-react";
-import { noticeTypes, priorities, projectInput, roles, statuses } from "../shared/model";
+import { noticeTypes, priorities, projectInput, projectPatch, roles, statuses } from "../shared/model";
 import { dateOnly, formatDate, formatTime, manager, ref, useAction, useApi, type Audit, type Label, type Metric, type Project, type Ticket, type User } from "./api";
 import { Avatar, Empty, ErrorText, IconButton, Loading, Modal, Options, StatusIcon, TypeIcon } from "./ui";
 
@@ -59,12 +59,24 @@ export function Preferences({theme,setTheme}:{theme:string;setTheme:(theme:strin
 }
 export function ProjectSettings({project,user,onSaved}:{project?:Project;user:User;onSaved?:()=>void}){
   const people=useApi<User[]>("/people"),action=useAction(),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+  const [membershipDraft,setMembershipDraft]=useState<Record<number,boolean>>({});
+  const existing=new Set(project?.members.map(member=>member.user.id));
+  const picker=new Map(people.data?.map(person=>[person.id,person]));
+  for(const member of project?.members??[]) picker.set(member.user.id,member.user);
   async function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();const fields=new FormData(event.currentTarget);
-    const input=projectInput.safeParse({...Object.fromEntries(fields),memberIds:fields.getAll("memberIds").map(Number).concat(user.id),archived:project?.archived??false});
+    const changes=Object.entries(membershipDraft).map(([id,selected])=>({id:Number(id),selected}));
+    const add=changes.filter(item=>item.selected).map(item=>item.id);
+    const remove=changes.filter(item=>!item.selected).map(item=>item.id);
+    const input=project
+      ? projectPatch.safeParse({...Object.fromEntries(fields),...(changes.length?{memberChanges:{add,remove}}:{})})
+      : projectInput.safeParse({...Object.fromEntries(fields),memberIds:add});
     if(!input.success){setError(input.error.issues[0].message);return}
     setError("");setBusy(true);
-    if(await action(project?"/projects/"+project.id:"/projects",project?"PATCH":"POST",input.data,project?"Project updated":"Project created"))onSaved?.();
+    if(await action(project?"/projects/"+project.id:"/projects",project?"PATCH":"POST",input.data,project?"Project updated":"Project created")) {
+      setMembershipDraft({});
+      onSaved?.();
+    }
     setBusy(false);
   }
   return <div className={project?"project-settings":"dialog-content"}>
@@ -72,8 +84,22 @@ export function ProjectSettings({project,user,onSaved}:{project?:Project;user:Us
     <form className={"form-stack "+(project?"panel settings-panel":"")} onSubmit={submit}>
       <div className="fields"><label>Name<input name="name" required maxLength={80} defaultValue={project?.name}/></label><label>Short key<input name="key" required pattern="[A-Z][A-Z0-9]{1,7}" placeholder="WEB" maxLength={8} defaultValue={project?.key}/></label></div>
       <label>Description<textarea name="description" rows={3} maxLength={4000} defaultValue={project?.description}/></label><label>Project color<input name="color" type="color" defaultValue={project?.color??"#7662de"}/></label>
-      <fieldset><legend>Project members</legend>{people.error?<ErrorText error={people.error}/>:people.isPending?<Loading/>:<div className="check-list">{people.data?.map(person=><label key={person.id}><input type="checkbox" name="memberIds" value={person.id} disabled={person.id===user.id} defaultChecked={person.id===user.id||project?.members.some(member=>member.user.id===person.id)}/><Avatar user={person}/>{person.name}</label>)}</div>}</fieldset>
-      {error&&<ErrorText error={new Error(error)}/>}<div className="form-actions"><button className="button primary" disabled={busy||!people.data}>{project?"Save project":"Create project"}</button></div>
+      <fieldset><legend>Project members</legend>
+        {people.error?<ErrorText error={people.error}/>:people.isPending?<Loading/>:null}
+        <div className="check-list">{[...picker.values()].map(person=><label key={person.id}>
+          <input type="checkbox" disabled={person.id===user.id}
+            checked={person.id===user.id||(membershipDraft[person.id]??existing.has(person.id))}
+            onChange={event=>{
+              const selected=event.target.checked;
+              setMembershipDraft(current=>{
+                const next={...current};
+                if(selected===existing.has(person.id)) delete next[person.id]; else next[person.id]=selected;
+                return next;
+              });
+            }}/>
+          <Avatar user={person}/>{person.name}</label>)}</div>
+      </fieldset>
+      {error&&<ErrorText error={new Error(error)}/>}<div className="form-actions"><button className="button primary" disabled={busy||(!project&&!people.data)}>{project?"Save project":"Create project"}</button></div>
     </form>
     {project&&<><section className="panel settings-panel"><h2>Labels</h2>{project.labels.map(label=><LabelForm key={label.id+label.name+label.color} project={project} label={label}/>)}{!project.archived&&<LabelForm project={project}/>}</section>
     <section className="panel settings-panel"><h2>{project.archived?"Restore project":"Archive project"}</h2><button className={"button "+(project.archived?"":"danger")} onClick={()=>{if(project.archived||window.confirm("Archive this project?"))void action("/projects/"+project.id,"PATCH",{archived:!project.archived},project.archived?"Project restored":"Project archived")}}>{project.archived?"Restore project":"Archive project"}</button></section></>}

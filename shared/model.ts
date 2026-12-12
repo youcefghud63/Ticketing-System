@@ -11,7 +11,9 @@ export const name = z.string().trim().min(1).max(80);
 export const date = z.iso.date();
 export const credentials = z.object({email:z.email().max(200).transform(value=>value.toLowerCase()),password:z.string().min(8).max(64).refine(value=>new TextEncoder().encode(value).length<=72,"Use at most 72 bytes")});
 const projectFields = z.object({name,key:z.string().trim().regex(/^[A-Z][A-Z0-9]{1,7}$/),description:z.string().max(4000),color,memberIds:z.array(id).max(1000),archived:z.boolean()});
-export const projectPatch = projectFields.partial();
+const memberChanges = z.object({add:z.array(id).max(1000).default([]),remove:z.array(id).max(1000).default([])})
+  .refine(({add,remove})=>!add.some(userId=>remove.includes(userId)),"A member cannot be both added and removed.");
+export const projectPatch = projectFields.omit({memberIds:true}).partial().extend({memberChanges:memberChanges.optional()}).strict();
 export const projectInput = projectFields.extend({description:projectFields.shape.description.default(""),memberIds:projectFields.shape.memberIds.default([]),archived:projectFields.shape.archived.default(false)});
 const ticketFields = z.object({
   title:z.string().trim().min(1).max(200), description:z.string().max(40000),

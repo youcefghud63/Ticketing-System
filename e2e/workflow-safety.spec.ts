@@ -76,7 +76,7 @@ test("B2 deleting the applied view clears its filters in the browser",async ({or
   await expect(page.getByRole("button",{name:"Low item",exact:true})).toBeVisible({timeout:2500});
 });
 
-test("T3 explicitly replacing members revokes access and clears removed assignments and watches",async ({orbit,account}) => {
+test("T3 explicitly removing a member revokes access and clears removed assignments and watches",async ({orbit,account}) => {
   const dev=await account("developer"), admin=await account("admin");
   const p=project(orbit.db,[dev.userId!]);
   const t=ticket(orbit.db,p.id,admin.userId!,{assignee:dev.userId!});
@@ -84,7 +84,7 @@ test("T3 explicitly replacing members revokes access and clears removed assignme
   expect((await dev.send("PUT",path+"/watch",{data:{enabled:true}})).status()).toBe(204);
   const previous=await (await dev.send("GET",path)).json();
   expect(previous).toMatchObject({assigneeId:dev.userId,watches:[{userId:dev.userId}]});
-  const update=await admin.send("PATCH",p.path,{data:{memberIds:[admin.userId]}});
+  const update=await admin.send("PATCH",p.path,{data:{memberChanges:{add:[admin.userId],remove:[dev.userId]}}});
   expect(update.status()).toBe(200);
   expect((await update.json()).members.map((row:{userId:number})=>row.userId)).toEqual([admin.userId]);
   expect((await dev.send("GET",path)).status()).toBe(404);
@@ -110,9 +110,11 @@ test("B7 saving only the project name preserves members outside the directory ca
   try {
     const p=project(orbit.db,[admin.userId!,omitted]);
     const t=ticket(orbit.db,p.id,admin.userId!,{assignee:omitted});
+    orbit.db.prepare("INSERT INTO Watch (ticketId,userId) VALUES (?,?)").run(t.id,omitted);
     const before=await (await admin.send("GET","/tickets/"+t.id)).json();
     expect(before.assigneeId).toBe(omitted);
     await visit(page,admin,p.path+"/settings");
+    await expect(page.getByRole("checkbox",{name:"ZZZ 1001"})).toBeChecked();
     await page.getByLabel("Name",{exact:true}).fill("Only the name changed");
     const [response]=await Promise.all([
       page.waitForResponse(r=>r.request().method()==="PATCH"&&r.url().endsWith("/api"+p.path)),
@@ -122,8 +124,10 @@ test("B7 saving only the project name preserves members outside the directory ca
     const saved=await response.json();
     expect(saved.name).toBe("Only the name changed");
     const assigned=await (await admin.send("GET","/tickets/"+t.id)).json();
-    test.fail(true,"B7: a name edit replaces members with the capped picker selection");
+    expect(response.request().postDataJSON()).not.toHaveProperty("memberChanges");
+    expect(response.request().postDataJSON()).not.toHaveProperty("memberIds");
     expect({retained:saved.members.some((row:{userId:number})=>row.userId===omitted),assignee:assigned.assigneeId}).toEqual({retained:true,assignee:omitted});
+    expect(orbit.db.prepare("SELECT userId FROM Watch WHERE ticketId=?").get(t.id)).toEqual({userId:omitted});
   } finally { orbit.db.prepare("DELETE FROM User WHERE email LIKE ?").run("scale-%@audit.test"); }
 });
 

@@ -27,7 +27,7 @@ Every regression runs. Open cases use an expected-failure annotation. Playwright
 
 | Audit ID | Test | Verified current behavior |
 | --- | --- | --- |
-| B7 | `e2e/workflow-safety.spec.ts` | Editing a project name removes a member beyond the first 1,000 directory entries and clears their ticket assignment. |
+| B7 | `e2e/workflow-safety.spec.ts` | Fixed. A name-only save preserves the off-directory member and assignment. Explicit removals are covered separately. |
 | B1 | `e2e/workflow-safety.spec.ts` | Switching from List page 2 with a selection to a one-page Backlog does not show its ticket. The expected behavior also clears selection. |
 | B2 | `e2e/workflow-safety.spec.ts` | The deleted view is removed server-side and the selector resets. The old filter still hides the low-priority ticket. |
 | B3 | `e2e/workflow-safety.spec.ts`, two cases | The overdue filter includes a completed ticket. At a fixed UTC/Los Angeles day boundary, API inclusion disagrees with the browser's overdue indicator. |
@@ -48,4 +48,4 @@ Five samples were rerun in a disposable copy. Each temporary mutation caused the
 | T4 CSV escaping | Remove formula-prefix handling | The exported cell no longer contained the expected protective apostrophe. |
 | T4 project metrics | Remove project scope from the metrics query | The response returned more than the two expected project rows. |
 
-Local verification completed with 3 passing Vitest tests and 91 Playwright cases. The Playwright result contained 82 ordinary passes and 9 expected failures, with zero unexpected failures or skips.
+Local verification completed with 3 passing Vitest tests and 91 Playwright cases. The Playwright result contained 83 ordinary passes and 8 expected failures, with zero unexpected failures or skips.

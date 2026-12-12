@@ -68,8 +68,12 @@ test("board supports keyboard moves and stays navigable on mobile in dark mode",
   const target=page.getByRole("region",{name:statuses[index+direction]+" column"});
   await page.keyboard.press("Space");
   await expect(move).toHaveAttribute("aria-pressed","true");
-  await page.keyboard.press(direction===1?"ArrowRight":"ArrowLeft");
-  await expect(target).toHaveClass(/drop-target/);
+  // The keyboard sensor attaches its key listener asynchronously after pickup.
+  await expect.poll(async()=>{
+    if((await target.getAttribute("class"))?.includes("drop-target")) return true;
+    await page.keyboard.press(direction===1?"ArrowRight":"ArrowLeft");
+    return false;
+  },{intervals:[100,250]}).toBe(true);
   await page.keyboard.press("Space");
   await expect(target.getByRole("button",{name:"Move WEB-2",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"User menu"}).click();

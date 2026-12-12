@@ -26,15 +26,28 @@ export function registerProjects(api:Router) {
     managers(req);
     const id=param(req.params.projectId);
     const previous=await projectAccess(req.actor,id);
-    const {memberIds,...fields}=projectPatch.parse(req.body);
-    const ids=memberIds && [...new Set([...memberIds,req.actor.id])];
-    if(ids) check(await db.user.count({where:{id:{in:ids}}})===ids.length,400,"Select existing project members.");
+    const {memberChanges,...fields}=projectPatch.parse(req.body);
+    const add=[...new Set(memberChanges?.add)];
+    const remove=[...new Set(memberChanges?.remove)];
+    check(!remove.includes(req.actor.id),400,"You cannot remove yourself from this project.");
     const result=await db.$transaction(async tx=>{
-      if(ids) {
-        await tx.ticket.updateMany({where:{projectId:id,assigneeId:{notIn:ids}},data:{assigneeId:null}});
-        await tx.watch.deleteMany({where:{ticket:{projectId:id},userId:{notIn:ids}}});
+      if(add.length) {
+        check(await tx.user.count({where:{id:{in:add}}})===add.length,400,"Select existing project members.");
+        const current=await tx.member.findMany({where:{projectId:id,userId:{in:add}},select:{userId:true}});
+        const existing=new Set(current.map(member=>member.userId));
+        const additions=add.filter(userId=>!existing.has(userId));
+        if(additions.length) await tx.member.createMany({data:additions.map(userId=>({projectId:id,userId}))});
       }
-      const updated=await tx.project.update({where:{id},data:{...fields,...(ids?{members:{deleteMany:{},create:ids.map(userId=>({userId}))}}:{})},include:directory});
+      if(remove.length) {
+        const current=await tx.member.findMany({where:{projectId:id,userId:{in:remove}},select:{userId:true}});
+        const removals=current.map(member=>member.userId);
+        if(removals.length) {
+          await tx.ticket.updateMany({where:{projectId:id,assigneeId:{in:removals}},data:{assigneeId:null}});
+          await tx.watch.deleteMany({where:{ticket:{projectId:id},userId:{in:removals}}});
+          await tx.member.deleteMany({where:{projectId:id,userId:{in:removals}}});
+        }
+      }
+      const updated=await tx.project.update({where:{id},data:fields,include:directory});
       await activity(tx,req.actor.id,"Updated project",{project:previous.key,fields:Object.keys(req.body)});
       return updated;
     });

@@ -132,7 +132,7 @@ test("S7 an upload does not persist after project membership is revoked mid-requ
         const earlyGuard=()=>server.trace().slice(start).some(sql=>/\bTicket\b/.test(sql)&&/\bMember\b/.test(sql));
         // If authorization is deferred until after parsing, there is no early ticket query.
         for(let attempt=0;attempt<60&&!earlyGuard();attempt++) await delay(25);
-        const removal=await admin.send("PATCH",p.path,{data:{memberIds:[admin.userId]}});
+        const removal=await admin.send("PATCH",p.path,{data:{memberChanges:{remove:[id]}}});
         expect(removal.status()).toBe(200);
         expect((await dev.send("GET","/tickets/"+t.id)).status()).toBe(404);
         req.end(Buffer.concat([png.subarray(8),suffix]));
