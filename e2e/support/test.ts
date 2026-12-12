@@ -1,7 +1,7 @@
 import { test as base, request, expect, type APIRequestContext } from "@playwright/test";
-import { startOrbit, type Orbit } from "./server";
+import { demoPassword, startOrbit, type Orbit } from "./server";
 
-export const demoPassword = "OrbitDemo123!";
+export { demoPassword };
 export const emails = { reporter: "casey@orbit.test", developer: "jordan@orbit.test", manager: "maya@orbit.test", admin: "alex@orbit.test", outsider: "sam@orbit.test" } as const;
 export type Actor = "anonymous" | keyof typeof emails;
 export type Session = Awaited<ReturnType<typeof openSession>>;

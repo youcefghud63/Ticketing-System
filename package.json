@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "postinstall": "prisma generate",
-    "seed": "tsx server/init-db.ts && tsx server/seed.ts",
+    "seed": "tsx server/seed.ts",
+    "admin:bootstrap": "tsx server/bootstrap-admin.ts",
     "dev": "concurrently -k \"tsx watch server/index.ts\" \"vite --host 127.0.0.1\"",
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",

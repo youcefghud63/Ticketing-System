@@ -18,7 +18,7 @@ Orbit brings the path from backlog to delivery into one workspace. Teams can tri
 
 ## Run the demo
 
-Use Node.js 22.12+ or Node.js 24+.
+Use Node.js 22.12+ or Node.js 24+. Set `ORBIT_DEMO_PASSWORD` before running the commands below.
 
 ```sh
 npm ci
@@ -35,7 +35,7 @@ Open [http://localhost:5173](http://localhost:5173). The demo seed creates **3 p
 | Developer | `jordan@orbit.test` |
 | Reporter | `casey@orbit.test` |
 
-All demo accounts use `OrbitDemo123!`. Start in **Website Redesign**, open any ticket, then try **Backlog**, **Sprints**, and **Dashboard**. Press **Ctrl/Cmd+K** or **/** to search and **?** for keyboard help. Use `@email@domain` to mention a project member. Attachments accept PNG, JPEG, and PDF up to 10 MB.
+Sign in using the demo password you supplied to the seed. Start in **Website Redesign**, open any ticket, then try **Backlog**, **Sprints**, and **Dashboard**. Press **Ctrl/Cmd+K** or **/** to search and **?** for keyboard help. Use `@email@domain` to mention a project member. Attachments accept PNG, JPEG, and PDF up to 10 MB.
 
 ## Technology stack
 
@@ -70,4 +70,4 @@ GitHub Actions runs the build, unit tests, and browser/API regression tests on p
 
 ## Production build
 
-Run `npm run build` and `npm start` to serve the compiled app at [http://127.0.0.1:3001](http://127.0.0.1:3001). Use HTTPS and a reverse proxy for deployment, set `NODE_ENV=production` and a persistent `JWT_SECRET` of at least 32 characters, and provision an administrator in a fresh database. The demo accounts are for local evaluation. `PORT` changes the bind port. Back up `prisma/orbit.db` and apply reviewed migrations.
+Run `npm run build` and `npm start` to serve the compiled app at [http://127.0.0.1:3001](http://127.0.0.1:3001). Use HTTPS and a reverse proxy for deployment, set `NODE_ENV=production` and a persistent `JWT_SECRET` of at least 32 characters, and set `ORBIT_ADMIN_EMAIL` and `ORBIT_ADMIN_PASSWORD` through your secret store. Set `ORBIT_ADMIN_NAME` if you want a display name other than Administrator. Run `npm run admin:bootstrap` once to initialize the database and create the first administrator. Clear the bootstrap password from the runtime environment afterwards. The demo seed refuses to run in production. `PORT` changes the bind port. Back up `prisma/orbit.db` and apply reviewed migrations.

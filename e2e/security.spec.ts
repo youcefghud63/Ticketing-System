@@ -97,7 +97,7 @@ test("S1 demo admin cannot sign in to a fresh production-mode database",async ()
       const login=await session.send("POST","/auth/login",{data:{email:emails.admin,password:demoPassword}});
       const user=server.db.prepare("SELECT role FROM User WHERE email=?").get(emails.admin);
       expect(login.status()).toBeLessThan(500);
-      test.fail(true,"S1: production seed currently provisions the demo admin");
+      expect(server.seedStatus).toBe(1);
       expect({status:login.status(),user:user??null}).toEqual({status:401,user:null});
     } finally { await session.client.dispose(); }
   } finally { await server.close(); }
@@ -169,5 +169,20 @@ test("P1 repeated notification reads do not issue queries per due ticket",async 
       test.fail(true,"P1: repeated GET incurs per-ticket work");
       expect(repeated.count).toBeLessThanOrEqual(baseline.count+5);
     } finally { await session.client.dispose(); }
+  } finally { await server.close(); }
+});
+
+test("S1 production administrator bootstrap uses environment credentials and refuses a second admin",async () => {
+  const server=await startOrbit({production:true,seed:false});
+  try {
+    expect(server.runAdminBootstrap({ORBIT_ADMIN_EMAIL:"",ORBIT_ADMIN_PASSWORD:""}).status).toBe(1);
+    const credentials={ORBIT_ADMIN_EMAIL:"bootstrap@audit.test",ORBIT_ADMIN_PASSWORD:demoPassword};
+    const result=server.runAdminBootstrap(credentials);
+    expect(result.status,result.stderr).toBe(0);
+    expect(result.stdout).not.toContain(demoPassword);
+    expect(server.runAdminBootstrap({...credentials,ORBIT_ADMIN_EMAIL:"second@audit.test"}).status).toBe(1);
+    const session=await openSession(server.baseURL,credentials.ORBIT_ADMIN_EMAIL);
+    try { expect(await (await session.send("GET","/auth/me")).json()).toMatchObject({role:"Admin"}); }
+    finally { await session.client.dispose(); }
   } finally { await server.close(); }
 });

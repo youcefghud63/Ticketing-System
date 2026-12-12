@@ -21,9 +21,9 @@ The Playwright worker fixture creates a fresh temporary SQLite database and star
 - **T3/T4:** 53-ticket pagination through API and Chromium, navigation with selection, saved-view deletion, member removal, notification pagination, completed and boundary-date overdue behavior, CSV escaping, and project-scoped metrics and dashboard totals.
 - **T5:** Temporary database files are scoped to a Playwright worker or dedicated scenario and cleaned up on teardown. No suite writes to the application database.
 
-## Known failures
+## Audit regression status
 
-Each case still runs. Playwright's `test.fail` annotation is set after fixture and workflow checks, immediately before the desired behavior is asserted. An unexpected pass fails CI and tells you to remove the annotation once the fix is in place.
+Every regression runs. Open cases use an expected-failure annotation. Playwright's `test.fail` annotation is set after fixture and workflow checks, immediately before the desired behavior is asserted. An unexpected pass fails CI and tells you to remove the annotation once the fix is in place.
 
 | Audit ID | Test | Verified current behavior |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ Each case still runs. Playwright's `test.fail` annotation is set after fixture a
 | B1 | `e2e/workflow-safety.spec.ts` | Switching from List page 2 with a selection to a one-page Backlog does not show its ticket. The expected behavior also clears selection. |
 | B2 | `e2e/workflow-safety.spec.ts` | The deleted view is removed server-side and the selector resets. The old filter still hides the low-priority ticket. |
 | B3 | `e2e/workflow-safety.spec.ts`, two cases | The overdue filter includes a completed ticket. At a fixed UTC/Los Angeles day boundary, API inclusion disagrees with the browser's overdue indicator. |
-| S1 | `e2e/security.spec.ts` | A freshly initialized production-mode database can be seeded with the demo admin, and login returns HTTP 200. |
+| S1 | `e2e/security.spec.ts` | Fixed. Production rejects demo seeding. Environment-driven bootstrap creates one administrator. |
 | S2 | `e2e/security.spec.ts`, two cases | A bare PNG signature and a PDF header without a document are accepted and stored. |
 | S7 | `e2e/security.spec.ts` | A valid test upload that is already in flight returns HTTP 204 after its requester loses project access. |
 | P1 | `e2e/security.spec.ts` | A repeated notification read prepares 58 SQL statements after five due tickets are added. The budget in this fixture is 33. |
@@ -48,4 +48,4 @@ Five samples were rerun in a disposable copy. Each temporary mutation caused the
 | T4 CSV escaping | Remove formula-prefix handling | The exported cell no longer contained the expected protective apostrophe. |
 | T4 project metrics | Remove project scope from the metrics query | The response returned more than the two expected project rows. |
 
-Local verification completed with 3 passing Vitest tests and 90 Playwright cases. The Playwright result contained 80 ordinary passes and 10 expected failures, with zero unexpected failures or skips.
+Local verification completed with 3 passing Vitest tests and 91 Playwright cases. The Playwright result contained 82 ordinary passes and 9 expected failures, with zero unexpected failures or skips.
