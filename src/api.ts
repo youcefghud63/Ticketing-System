@@ -29,6 +29,8 @@ export async function api<T>(path:string,method="GET",body?:unknown,retry=true):
   const form=body instanceof FormData;
   if(body!==undefined&&!form) headers["Content-Type"]="application/json";
   const response=await fetch("/api"+path,{method,headers,body:form?body:body===undefined?undefined:JSON.stringify(body)});
+  const rotated=response.headers.get("X-CSRF-Token");
+  if(response.ok&&rotated) csrf=Promise.resolve(rotated);
   if(response.status===204) return undefined as T;
   const data=await response.json().catch(()=>({error:"The server did not respond. Try again."}));
   if(response.status===403&&retry&&/Refresh the page/.test(data.error)) {

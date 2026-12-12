@@ -11,3 +11,4 @@
 - **B7 project membership API.** PATCH accepts memberChanges with add and remove ID arrays instead of a replacement memberIds list. POST still accepts initial memberIds. No schema migration is required.
 - **S2 attachment validation.** The upload API returns 415 for corrupt or unsupported content and for images over 16 megapixels. The existing byte limit, storage schema, and forced-download endpoint are unchanged.
 - **S5 session schema.** SQLite migration 0002 adds Session with an expiring ID and a cascading User foreign key. Apply it with `node --import tsx server/init-db.ts` before restarting an existing installation. Existing JWTs without a session ID require sign-in. No endpoint or response shape changes.
+- **S4 CSRF API.** The CSRF endpoint retains its token JSON field. Registration, login and logout issue a replacement CSRF cookie and an X-CSRF-Token response header. The token is MAC-bound to the current session cookie. No schema change.

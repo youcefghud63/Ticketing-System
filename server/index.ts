@@ -1,10 +1,10 @@
-import express from "express";
+import express, { type Response } from "express";
 import cookieParser from "cookie-parser";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { resolve } from "node:path";
@@ -35,17 +35,39 @@ app.disable("x-powered-by");
 app.use(helmet({contentSecurityPolicy:{directives:{styleSrc:["'self'","'unsafe-inline'"]}}}));
 app.use("/api",express.json({limit:"256kb"}),cookieParser(),api);
 
+const csrfFormat=/^[a-f0-9]{64}\.[a-f0-9]{64}$/;
+const sessionBinding=(value:unknown)=>typeof value==="string"?value:"";
+
+function csrfSignature(nonce:string,sessionToken:string) {
+  return createHmac("sha256",secret).update(JSON.stringify(["orbit-csrf-v1",sessionToken,nonce])).digest("hex");
+}
+
+function validCsrf(value:unknown,sessionToken:string): value is string {
+  if(typeof value!=="string"||!csrfFormat.test(value))return false;
+  const [nonce,signature]=value.split(".");
+  return timingSafeEqual(Buffer.from(signature,"hex"),Buffer.from(csrfSignature(nonce,sessionToken),"hex"));
+}
+
+function setCsrf(res:Response,sessionToken:string) {
+  const nonce=randomBytes(32).toString("hex");
+  const token=nonce+"."+csrfSignature(nonce,sessionToken);
+  res.cookie("orbit_csrf",token,cookie).set("X-CSRF-Token",token);
+  return token;
+}
+
 api.get("/auth/csrf",(req,res)=>{
-  const existing: unknown = req.cookies.orbit_csrf;
-  const token = typeof existing==="string" && /^[a-f0-9]{64}$/.test(existing) ? existing : randomBytes(32).toString("hex");
-  res.cookie("orbit_csrf",token,cookie).set("Cache-Control","no-store").json({token});
+  const binding=sessionBinding(req.cookies.orbit_session);
+  const existing:unknown=req.cookies.orbit_csrf;
+  const token=validCsrf(existing,binding)?existing:setCsrf(res,binding);
+  res.set("Cache-Control","no-store").json({token});
 });
 api.use((req,res,next)=>{
   res.set("Cache-Control","no-store");
-  if (["GET","HEAD","OPTIONS"].includes(req.method)) return next();
-  const token = req.get("X-CSRF-Token");
-  const expected: unknown = req.cookies.orbit_csrf;
-  check(typeof token==="string" && typeof expected==="string" && token.length===64 && /^[a-f0-9]{64}$/.test(token) && /^[a-f0-9]{64}$/.test(expected) && timingSafeEqual(Buffer.from(token),Buffer.from(expected)),403,"Refresh the page and try again.");
+  if(["GET","HEAD","OPTIONS"].includes(req.method))return next();
+  const token=req.get("X-CSRF-Token");
+  const expected:unknown=req.cookies.orbit_csrf;
+  check(validCsrf(expected,sessionBinding(req.cookies.orbit_session))&&typeof token==="string"&&csrfFormat.test(token)&&
+    timingSafeEqual(Buffer.from(token),Buffer.from(expected)),403,"Refresh the page and try again.");
   next();
 });
 const authLimit = rateLimit({windowMs:15*60_000,limit:20,standardHeaders:"draft-8",legacyHeaders:false,message:{error:"Too many sign-in attempts. Try again later."}});
@@ -77,6 +99,7 @@ api.post("/auth/register",authLimit,async(req,res)=>{
     const user=await tx.user.create({data:{email:input.email,name:input.name,preferences:{},password},select:person});
     return {user,token:await issueSession(tx,user.id)};
   });
+  setCsrf(res,token);
   res.cookie("orbit_session",token,{...cookie,maxAge:sessionLifetime}).status(201).json(user);
 });
 const dummyHash = bcrypt.hash("unused-dummy-password",12);
@@ -87,11 +110,13 @@ api.post("/auth/login",authLimit,async(req,res)=>{
   check(user && valid,401,"Email or password is incorrect.");
   const {password:_,...safe} = user;
   const token=await db.$transaction(tx=>issueSession(tx,safe.id));
+  setCsrf(res,token);
   res.cookie("orbit_session",token,{...cookie,maxAge:sessionLifetime}).json(safe);
 });
 api.post("/auth/logout",async(req,res)=>{
   const reference=sessionReference(req.cookies.orbit_session);
   if(reference)await db.session.deleteMany({where:reference});
+  setCsrf(res,"");
   res.clearCookie("orbit_session",cookie).sendStatus(204);
 });
 api.use(async(req,_res,next)=>{

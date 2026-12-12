@@ -13,16 +13,21 @@ export async function openSession(baseURL: string, email?: string) {
     expect(csrf.status()).toBe(200);
     const { token } = await csrf.json();
     const headers = { "X-CSRF-Token": token as string };
+    async function send(method:string,path:string,options:Parameters<APIRequestContext["fetch"]>[1]={}) {
+      const response=await client.fetch("/api"+path,{...options,method,headers:{...headers,...options.headers}});
+      const rotated=response.headers()["x-csrf-token"];
+      if(response.ok()&&rotated) headers["X-CSRF-Token"]=rotated;
+      return response;
+    }
     let userId: number | null = null;
     if (email) {
-      const response = await client.post("/api/auth/login", { headers, data: { email, password: demoPassword } });
+      const response = await send("POST","/auth/login", { data: { email, password: demoPassword } });
       expect(response.status(), await response.text()).toBe(200);
       userId = (await response.json()).id;
     }
     return {
       client, headers, userId,
-      send: (method: string, path: string, options: Parameters<APIRequestContext["fetch"]>[1] = {}) =>
-        client.fetch("/api" + path, { ...options, method, headers: { ...headers, ...options.headers } }),
+      send,
     };
   } catch (error) {
     await client.dispose();

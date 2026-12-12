@@ -72,11 +72,11 @@ test("T2 production cookie flags and browser-session lifecycle",async () => {
     try {
       const {client}=session;
       expect((await session.send("GET","/auth/me")).status()).toBe(401);
-      const csrf=await session.send("GET","/auth/csrf");
       const signup=await session.send("POST","/auth/register",{data:{name:"Production check",email:"production@audit.test",password:demoPassword}});
       expect(signup.status()).toBe(201);
-      for (const response of [csrf,signup]){
-        const cookie=response.headers()["set-cookie"];
+      const cookies=signup.headersArray().filter(header=>header.name.toLowerCase()==="set-cookie");
+      for (const name of ["orbit_csrf","orbit_session"]){
+        const cookie=cookies.find(header=>header.value.startsWith(name+"="))?.value;
         expect(cookie).toMatch(/;\s*Secure(?:;|$)/i);
         expect(cookie).toMatch(/;\s*HttpOnly(?:;|$)/i);
         expect(cookie).toMatch(/;\s*SameSite=Strict(?:;|$)/i);

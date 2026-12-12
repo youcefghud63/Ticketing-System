@@ -43,3 +43,41 @@ test("S5 removing a user invalidates the session",async ({orbit})=>{
     expect((await user.send("GET","/auth/me")).status()).toBe(401);
   } finally { await user.client.dispose(); }
 });
+
+async function csrfToken(session: Awaited<ReturnType<typeof openSession>>) {
+  const response=await session.send("GET","/auth/csrf");
+  expect(response.status()).toBe(200);
+  return (await response.json()).token as string;
+}
+
+test("S4 sign-in and sign-out rotate CSRF tokens while fresh tokens still work",async ({orbit})=>{
+  const session=await openSession(orbit.baseURL);
+  try {
+    const before=await csrfToken(session);
+    expect((await session.send("POST","/auth/login",{data:{email:emails.developer,password:demoPassword}})).status()).toBe(200);
+    const signedIn=await csrfToken(session);
+    expect((await session.send("PATCH","/preferences",{headers:{"X-CSRF-Token":signedIn},data:{due:false}})).status()).toBe(200);
+    expect((await session.send("POST","/auth/logout",{headers:{"X-CSRF-Token":signedIn}})).status()).toBe(204);
+    const signedOut=await csrfToken(session);
+    expect(new Set([before,signedIn,signedOut]).size).toBe(3);
+  } finally { await session.client.dispose(); }
+});
+
+test("S4 a CSRF token from a parallel session cannot authorize a write",async ({orbit})=>{
+  const first=await openSession(orbit.baseURL,emails.developer);
+  const second=await openSession(orbit.baseURL,emails.developer);
+  try {
+    const firstToken=await csrfToken(first);
+    const firstState=await first.client.storageState(), secondState=await second.client.storageState();
+    const firstCookie=firstState.cookies.find(cookie=>cookie.name==="orbit_csrf");
+    expect(firstCookie).toBeDefined();
+    const swapped=await request.newContext({baseURL:orbit.baseURL,storageState:{
+      origins:[],cookies:[...secondState.cookies.filter(cookie=>cookie.name!=="orbit_csrf"),firstCookie!]
+    }});
+    try {
+      expect((await swapped.get("/api/auth/me")).status()).toBe(200);
+      const response=await swapped.patch("/api/preferences",{headers:{"X-CSRF-Token":firstToken},data:{due:true}});
+      expect(response.status()).toBe(403);
+    } finally { await swapped.dispose(); }
+  } finally { await first.client.dispose(); await second.client.dispose(); }
+});
