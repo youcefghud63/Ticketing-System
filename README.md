@@ -10,9 +10,9 @@ Orbit brings the path from backlog to delivery into one workspace. Teams can tri
 
 | Workflow | What Orbit supports |
 | --- | --- |
-| Triage and planning | Project boards, sortable lists, drag-to-reorder backlogs, bulk updates, saved views, sprint membership, and CSV exports |
+| Triage and planning | Project boards, paginated ticket lists, drag-to-reorder backlogs, bulk updates, saved views, sprint membership, and CSV exports |
 | Ticket collaboration | Markdown descriptions, linked tickets and subtasks, comments, mentions, followers, attachments, and activity history |
-| Visibility and reporting | Personal work queues, in-app notifications, project dashboards, and sprint burndown |
+| Visibility and reporting | Personal work queues, in-app notifications, project dashboards, and ticket activity histories |
 | Team administration | Project membership, labels, archives, four access roles, and an audit log |
 | User experience | Responsive navigation, command search, keyboard shortcuts, light and dark themes, and reduced-motion support |
 
@@ -73,3 +73,8 @@ GitHub Actions runs the build, unit tests, and browser/API regression tests on p
 Run `npm run build` and `npm start` to serve the compiled app at [http://127.0.0.1:3001](http://127.0.0.1:3001). Use HTTPS and a reverse proxy for deployment, set `NODE_ENV=production` and a persistent `JWT_SECRET` of at least 32 characters, and set `ORBIT_ADMIN_EMAIL` and `ORBIT_ADMIN_PASSWORD` through your secret store. Set `ORBIT_ADMIN_NAME` if you want a display name other than Administrator. Run `npm run admin:bootstrap` once to initialize the database and create the first administrator. Clear the bootstrap password from the runtime environment afterwards. The demo seed refuses to run in production. `PORT` changes the bind port. Back up `prisma/orbit.db` and apply reviewed migrations.
 
 Set `ORBIT_TRUSTED_PROXIES` to a comma-separated list of the actual reverse proxy IP addresses or CIDRs, such as `127.0.0.1/32` for a local proxy. Leave it unset for direct connections. Have the edge proxy overwrite untrusted forwarding headers. Login and signup share a per-client IP bucket within each app process. [Express proxy configuration](https://expressjs.com/en/guide/behind-proxies/)
+
+## Not implemented
+
+- Historical sprint burndown. Orbit tracks current sprint membership and estimates. It does not store the daily history needed to reconstruct remaining work.
+- Project-wide ticket list column sorting. Lists use the project’s backlog order across pages. Editors can change that order in the backlog.

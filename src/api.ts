@@ -11,8 +11,8 @@ export type Ticket=TicketRef & {description:string;type:string;status:string;pri
 export type Link={sourceId:number;targetId:number;kind:string};
 export type Detail=Ticket & {comments:{id:number;body:string;author:User;createdAt:string;updatedAt:string}[];attachments:{id:number;name:string;size:number}[];activity:Audit[];watches:{userId:number}[];parent:TicketRef|null;subtasks:TicketRef[];outgoing:(Link&{target:TicketRef})[];incoming:(Link&{source:TicketRef})[]};
 export type Notice={id:number;ticketId:number;kind:string;read:boolean;message:string;createdAt:string};
-export type Audit={id:number;action:string;detail:unknown;actor:User;createdAt:string};
-export type Metric=Pick<Ticket,"createdAt"|"resolvedAt"|"status"|"priority"|"sprintId"|"estimate"> & {assignee:{name:string}|null};
+export type Audit={id:number;ticketId:number|null;action:string;detail:unknown;actor:User;createdAt:string};
+export type Metric=Pick<Ticket,"createdAt"|"resolvedAt"|"status"|"priority"> & {assignee:{name:string}|null};
 export type SavedView={id:number;name:string;filters:Filters};
 export type TicketPage={tickets:Ticket[];total:number;page:number};
 export class ApiError extends Error { constructor(public status:number,message:string){super(message)} }

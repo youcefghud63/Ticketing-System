@@ -31,26 +31,14 @@ export function Dashboard({project}:{project:Project}){
 }
 export function Sprints({project,user,sprint,select}:{project:Project;user:User;sprint:number|null;select:(id:number|null)=>void}){
   const [create,setCreate]=useState(false),action=useAction(), current=project.sprints.find(item=>item.id===sprint);
-  const query=useApi<Metric[]>("/projects/"+project.id+"/metrics",!!current);
-  const data=current?burndown(current,query.data?.filter(item=>item.sprintId===current.id)??[]):[];
   const writable=manager(user)&&!project.archived;
   return <section className="sprints-section">
     <div className="between"><h2>Project sprints</h2>{writable&&<button className="button primary" onClick={()=>setCreate(true)}><Plus size={16}/> New sprint</button>}</div>
     {project.sprints.length?<div className="sprint-cards">{project.sprints.map(item=><button className={"sprint-card "+(item.id===sprint?"chosen":"")} key={item.id} onClick={()=>select(item.id===sprint?null:item.id)}><strong>{item.name}</strong><span className="tag">{item.status}</span><small><CalendarDays size={14}/>{formatDate(item.startsAt)} – {formatDate(item.endsAt)}</small></button>)}</div>:<Empty title="No sprints yet"/>}
-    {current&&<div className="panel chart sprint-chart"><div className="between"><h2>{current.name} burndown</h2>{writable&&current.status!=="Completed"&&<button className="button" onClick={()=>void action("/sprints/"+current.id,"PATCH",{status:current.status==="Planned"?"Active":"Completed"},current.status==="Planned"?"Sprint started":"Sprint completed")}>{current.status==="Planned"?"Start sprint":"Complete sprint"}</button>}</div>
-      {query.isPending?<Loading/>:query.error?<ErrorText error={query.error}/>:<Suspense fallback={<Loading/>}><Lines data={data} keys={["Remaining points","Ideal"]}/></Suspense>}
+    {current&&<div className="panel"><div className="between"><h2>{current.name}</h2>{writable&&current.status!=="Completed"&&<button className="button" onClick={()=>void action("/sprints/"+current.id,"PATCH",{status:current.status==="Planned"?"Active":"Completed"},current.status==="Planned"?"Sprint started":"Sprint completed")}>{current.status==="Planned"?"Start sprint":"Complete sprint"}</button>}</div>
     </div>}
     {create&&<Modal title="New sprint" close={()=>setCreate(false)}><form className="dialog-content form-stack" onSubmit={async e=>{e.preventDefault();if(await action("/projects/"+project.id+"/sprints","POST",Object.fromEntries(new FormData(e.currentTarget)),"Sprint created"))setCreate(false)}}><label>Name<input name="name" autoFocus required maxLength={80}/></label><div className="fields"><label>Start date<input type="date" name="startsAt" required/></label><label>End date<input type="date" name="endsAt" required/></label></div><button className="button primary">Create sprint</button></form></Modal>}
   </section>;
-}
-function burndown(sprint:Project["sprints"][number],items:Metric[]){
-  const start=+new Date(dateOnly(sprint.startsAt)), end=+new Date(dateOnly(sprint.endsAt));
-  const days=Math.max(1,Math.round((end-start)/86400000)), total=items.reduce((sum,item)=>sum+(item.estimate??0),0), steps=Math.min(days,60);
-  return Array.from({length:steps+1},(_,index)=>{
-    const day=start+Math.round(days*index/steps)*86400000, date=new Date(day).toISOString().slice(0,10);
-    const remaining=items.filter(item=>!item.resolvedAt||dateOnly(item.resolvedAt)>date).reduce((sum,item)=>sum+(item.estimate??0),0);
-    return {name:formatDate(date),...(day<=Date.now()?{"Remaining points":remaining}:{}),Ideal:Math.round(total*(1-index/steps))};
-  });
 }
 export function Preferences({theme,setTheme}:{theme:string;setTheme:(theme:string)=>void}){
   const query=useApi<Record<string,boolean>>("/preferences"),action=useAction();
@@ -120,7 +108,7 @@ export function Admin(){
   return <main className="page"><header className="page-heading"><h1>Administration</h1><p>Manage workspace roles and review changes.</p></header>
     <div className="tabs">{["Users","Audit log"].map(item=><button key={item} className={tab===item?"active":""} onClick={()=>{setPage(1);setTab(item)}}>{item}</button>)}</div>
     {query.isPending?<Loading/>:query.error?<ErrorText error={query.error}/>:<section className="panel admin-panel">
-      {tab==="Users"?users.data?.map(user=><div key={user.id} className="admin-row"><span className="inline"><Avatar user={user} size={32}/><span><strong>{user.name}</strong><small>{user.email}</small></span></span><select aria-label={"Role for "+user.name} value={user.role} disabled={user.id===me.data?.id} onChange={e=>void action("/admin/users/"+user.id,"PATCH",{role:e.target.value},"Role updated")}><Options values={roles}/></select></div>):audit.data?.map(item=><div key={item.id} className="admin-row"><div><strong>{item.action}</strong><small>{item.actor.name} · {formatTime(item.createdAt)}</small><details><summary>Change details</summary><pre>{JSON.stringify(item.detail,null,2)}</pre></details></div></div>)}
+      {tab==="Users"?users.data?.map(user=><div key={user.id} className="admin-row"><span className="inline"><Avatar user={user} size={32}/><span><strong>{user.name}</strong><small>{user.email}</small></span></span><select aria-label={"Role for "+user.name} value={user.role} disabled={user.id===me.data?.id} onChange={e=>void action("/admin/users/"+user.id,"PATCH",{role:e.target.value},"Role updated")}><Options values={roles}/></select></div>):audit.data?.map(item=><div key={item.id} className="admin-row"><div><strong>{item.action}</strong><small>{item.actor.name} · {formatTime(item.createdAt)}{item.ticketId&&<> · <Link to={"/tickets/"+item.ticketId}>Ticket {item.ticketId}</Link></>}</small><details><summary>Change details</summary><pre>{JSON.stringify(item.detail,null,2)}</pre></details></div></div>)}
       {!query.data?.length&&<Empty title="No entries on this page"/>}
     </section>}
     {(page>1||query.data?.length===50)&&<div className="pagination"><IconButton label="Previous page" onClick={()=>setPage(page-1)} disabled={page===1}><ChevronLeft size={17}/></IconButton>Page {page}<IconButton label="Next page" onClick={()=>setPage(page+1)} disabled={query.data?.length!==50}><ChevronRight size={17}/></IconButton></div>}

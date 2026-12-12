@@ -5,7 +5,7 @@ import { Activity, Bell, ChartNoAxesColumn, ChevronDown, ChevronRight, CircleHel
 import { credentials, name } from "../shared/model";
 import { api, ApiError, manager, ref, ToastContext, useAction, useApi, type Notice, type Project, type Ticket, type User } from "./api";
 import { Avatar, Empty, ErrorText, IconButton, Loading, Modal, Toast, TypeIcon } from "./ui";
-import { TicketForm, TicketDetail } from "./ticket";
+import { TicketForm, TicketDetail, type TicketDefaults } from "./ticket";
 import { ProjectView } from "./project";
 import { Dashboard, Personal, Preferences, ProjectSettings, Admin } from "./views";
 
@@ -46,8 +46,10 @@ function Workspace({user,theme,setTheme}:{user:User;theme:string;setTheme:(theme
   const query=useApi<Project[]>("/projects"), projects=query.data??[], loc=useLocation(), navigate=useNavigate(), cache=useQueryClient();
   const routeProject=Number(loc.pathname.match(/^\/projects\/(\d+)/)?.[1]);
   const active=projects.find(project=>project.id===routeProject)??projects.find(project=>project.id===Number(sessionStorage.getItem("orbit-project")))??projects.find(project=>project.key==="WEB")??projects[0];
-  const [create,setCreate]=useState<string|null>(null),[search,setSearch]=useState(false),[help,setHelp]=useState(false),[notice,setNotice]=useState(false),[menu,setMenu]=useState(false),[projectsOpen,setProjectsOpen]=useState(false),[drawer,setDrawer]=useState(false),[newProject,setNewProject]=useState(false);
-  const dark=theme==="dark"||(theme==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches); const notices=useApi<{items:Notice[];unread:number}>("/notifications",true,30000);
+  const selectedSprint=loc.pathname.endsWith("/sprints")?active?.sprints.find(item=>item.id===Number(new URLSearchParams(loc.search).get("sprint")))?.id:null;
+  const [noticePage,setNoticePage]=useState(1);
+  const [create,setCreate]=useState<TicketDefaults|null>(null),[search,setSearch]=useState(false),[help,setHelp]=useState(false),[notice,setNotice]=useState(false),[menu,setMenu]=useState(false),[projectsOpen,setProjectsOpen]=useState(false),[drawer,setDrawer]=useState(false),[newProject,setNewProject]=useState(false);
+  const dark=theme==="dark"||(theme==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches); const notices=useApi<{items:Notice[];unread:number;hasMore:boolean}>("/notifications?page="+noticePage,true,30000);
   const action=useAction();
   useEffect(()=>{if(active)sessionStorage.setItem("orbit-project",String(active.id))},[active]);
   useEffect(()=>{
@@ -57,7 +59,7 @@ function Workspace({user,theme,setTheme}:{user:User;theme:string;setTheme:(theme
       if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="k"){event.preventDefault();setSearch(true);return}
       if(editing||document.querySelector("dialog[open]")||event.metaKey||event.ctrlKey||event.altKey) return;
       if(event.key==="/"){event.preventDefault();setSearch(true)}
-      if(event.key.toLowerCase()==="c"&&active&&!active.archived)setCreate("Backlog");
+      if(event.key.toLowerCase()==="c"&&active&&!active.archived)setCreate({status:"Backlog",sprintId:selectedSprint});
       if(event.key==="?")setHelp(true);
       if(["j","k"].includes(event.key.toLowerCase())){
         const rows=[...document.querySelectorAll<HTMLElement>("[data-ticket-focus]")];
@@ -67,7 +69,7 @@ function Workspace({user,theme,setTheme}:{user:User;theme:string;setTheme:(theme
       }
     }
     window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);
-  },[active]);
+  },[active,selectedSprint]);
   async function logout(){if(await action("/auth/logout","POST")){await cache.cancelQueries();cache.removeQueries({predicate:query=>query.queryKey[0]!=="/auth/me"});cache.setQueryData(["/auth/me"],null);navigate("/")}}
   const base=active?"/projects/"+active.id:"";
   const currentView=projectNav.find(([key])=>loc.pathname.endsWith("/"+key));
@@ -96,12 +98,12 @@ function Workspace({user,theme,setTheme}:{user:User;theme:string;setTheme:(theme
         <div className="breadcrumbs" aria-label="Current location">{routeProject&&active?<><span className="project-dot" style={{background:active.color}}/>{active.name}<ChevronRight size={13}/></>:null}<strong key={section}>{SectionIcon&&<SectionIcon size={14} aria-hidden="true"/>}{section}</strong></div>
         <div className="top-actions">
           <button className="button search-trigger" aria-label="Search workspace" onClick={()=>setSearch(true)}><Search size={16}/><span>Search anything…</span><kbd>Ctrl K</kbd></button>
-          {active&&!active.archived&&<button className="button primary top-create" aria-label="New ticket" onClick={()=>setCreate("Backlog")}><Plus size={17}/> <span>New ticket</span></button>}
-          <div className="anchor"><IconButton label={`Notifications (${notices.data?.unread??0} unread)`} onClick={()=>setNotice(!notice)}><Bell size={18}/>{!!notices.data?.unread&&<span className="notice-count">{notices.data.unread}</span>}</IconButton>
+          {active&&!active.archived&&<button className="button primary top-create" aria-label="New ticket" onClick={()=>setCreate({status:"Backlog",sprintId:selectedSprint})}><Plus size={17}/> <span>New ticket</span></button>}
+          <div className="anchor"><IconButton label={`Notifications (${notices.data?.unread??0} unread)`} onClick={()=>{setNoticePage(1);setNotice(!notice)}}><Bell size={18}/>{!!notices.data?.unread&&<span className="notice-count">{notices.data.unread}</span>}</IconButton>
             {notice&&<div className="popover notifications"><div className="popover-heading"><strong>Notifications</strong><button className="text-button" onClick={()=>void action("/notifications/read","POST",{})}>Mark all read</button></div>
             {notices.error&&<ErrorText error={notices.error}/>}
-            {!notices.data?.items.length&&<Empty title="You’re all caught up"/>}
-            {notices.data?.items.map(item=><button key={item.id} onClick={async()=>{await action("/notifications/read","POST",{id:item.id});setNotice(false);navigate("/tickets/"+item.ticketId)}}><span className={item.read?"notice-read":"notice-unread"}/><span>{item.message}<small>{new Date(item.createdAt).toLocaleDateString()}</small></span></button>)}</div>}
+            {notices.data&&!notices.data.items.length&&<Empty title="You’re all caught up"/>}
+            {notices.data?.items.map(item=><button key={item.id} onClick={async()=>{if(!await action("/notifications/read","POST",{id:item.id}))return;setNotice(false);navigate("/tickets/"+item.ticketId)}}><span className={item.read?"notice-read":"notice-unread"}/><span>{item.message}<small>{new Date(item.createdAt).toLocaleDateString()}</small></span></button>)}{(noticePage>1||notices.data?.hasMore)&&<div className="pagination"><button disabled={noticePage===1} onClick={()=>setNoticePage(n=>n-1)}>Previous notifications</button><button disabled={!notices.data?.hasMore} onClick={()=>setNoticePage(n=>n+1)}>Next notifications</button></div>}</div>}
           </div>
           <div className="anchor"><IconButton label="User menu" onClick={()=>setMenu(!menu)}><Avatar user={user} size={28}/></IconButton>
           {menu&&<div className="popover account-menu"><div className="popover-heading">{user.name}<IconButton label="Close user menu" onClick={()=>setMenu(false)}><X size={15}/></IconButton></div><button onClick={()=>setTheme(dark?"light":"dark")}>{dark?<Sun size={16}/>:<Moon size={16}/>} {dark?"Light mode":"Dark mode"}</button><Link to="/settings" onClick={()=>setMenu(false)}><Settings size={16}/> Settings</Link><button onClick={logout}><LogOut size={16}/> Sign out</button></div>}</div>
@@ -117,13 +119,13 @@ function Workspace({user,theme,setTheme}:{user:User;theme:string;setTheme:(theme
         <Route path="*" element={<Empty title="Page not found"><Link to="/">Return home</Link></Empty>}/>
       </Routes>}
     </div>
-    {create&&active&&<TicketForm project={active} status={create} close={()=>setCreate(null)}/>}
+    {create&&active&&<TicketForm project={active} defaults={create} close={()=>setCreate(null)}/>}
     {newProject&&<Modal title="New project" close={()=>setNewProject(false)}><ProjectSettings user={user} onSaved={()=>setNewProject(false)}/></Modal>}
     {search&&<Palette close={()=>setSearch(false)}/>}
     {help&&<Modal title="Keyboard shortcuts" close={()=>setHelp(false)}><dl className="shortcuts"><dt>Search</dt><dd><kbd>Ctrl / ⌘ K</kbd> <kbd>/</kbd></dd><dt>New ticket</dt><dd><kbd>C</kbd></dd><dt>Next / previous ticket</dt><dd><kbd>J</kbd> <kbd>K</kbd></dd><dt>Shortcut help</dt><dd><kbd>?</kbd></dd></dl></Modal>}
   </div>;
 }
-function ProjectRoute({user,projects,onCreate}:{user:User;projects:Project[];onCreate:(status:string)=>void}) {
+function ProjectRoute({user,projects,onCreate}:{user:User;projects:Project[];onCreate:(defaults:TicketDefaults)=>void}) {
   const {projectId,section}=useParams(), project=projects.find(p=>p.id===Number(projectId));
   if(!project)return <Empty title="Project not found"/>;
   if(section==="settings")return manager(user)?<main className="page"><ProjectSettings key={project.id} project={project} user={user}/></main>:<Empty title="Project manager access required"/>;

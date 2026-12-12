@@ -67,6 +67,7 @@ const rows: Row[] = [
   {method:"POST",name:"link",path:r=>r.t+"/links",status:editor(204),data:r=>({targetId:r.second.id,kind:"relates to"}),archivedStatus:409},
   {method:"DELETE",name:"link",path:r=>r.t+"/links",status:editor(204),data:r=>({sourceId:r.first.id,targetId:r.second.id,kind:"blocks"}),archivedStatus:409},
   {method:"POST",name:"attachment",path:r=>r.t+"/attachments",status:editor(204),upload:true,archivedStatus:409},
+  {method:"DELETE",name:"attachment",path:r=>"/attachments/"+r.attachment,status:editor(204),archivedStatus:409},
   {method:"GET",name:"attachment",path:r=>"/attachments/"+r.attachment,status:projectRead},
   {method:"POST",name:"sprint",path:r=>r.p.path+"/sprints",status:manager(201),data:()=>({name:"New sprint",startsAt:"2026-12-01",endsAt:"2026-12-02"}),archivedStatus:409},
   {method:"PATCH",name:"sprint",path:r=>"/sprints/"+r.sprint,status:manager(200),data:()=>({status:"Active"}),archivedStatus:409},

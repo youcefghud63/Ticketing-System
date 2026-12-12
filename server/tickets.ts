@@ -148,7 +148,13 @@ export function registerTickets(api:Router) {
       await projectAccess(req.actor,projectId,true,tx);
       const rows=await tx.ticket.findMany({where:{projectId,id:{in:ids},status:"Backlog"},orderBy:[{rank:"asc"},{id:"asc"}]});
       check(rows.length===ids.length,400,"Reorder tickets from the project backlog.");
-      await Promise.all(ids.map((id,index)=>tx.ticket.update({where:{id},data:{rank:rows[index].rank}})));
+      const oldRanks=new Map(rows.map(row=>[row.id,row.rank]));
+      for(const [index,id] of ids.entries()){
+        const from=oldRanks.get(id)!, to=rows[index].rank;
+        if(from===to)continue;
+        await tx.ticket.update({where:{id},data:{rank:to}});
+        await activity(tx,req.actor.id,"Changed backlog rank",{projectId,from,to},id);
+      }
       await activity(tx,req.actor.id,"Reordered backlog",{projectId,ids});
     });
     res.sendStatus(204);
@@ -203,8 +209,11 @@ export function registerTickets(api:Router) {
     const key={ticketId,userId:req.actor.id};
     await db.$transaction(async tx=>{
       await ticketAccess(req.actor,ticketId,true,tx);
-      if(enabled) await tx.watch.upsert({where:{ticketId_userId:key},create:key,update:{}});
-      else await tx.watch.deleteMany({where:key});
+      const existing=await tx.watch.findUnique({where:{ticketId_userId:key}});
+      if(enabled===!!existing)return;
+      if(enabled) await tx.watch.create({data:key});
+      else await tx.watch.delete({where:{ticketId_userId:key}});
+      await activity(tx,req.actor.id,enabled?"Started watching":"Stopped watching",{userId:req.actor.id},ticketId);
     });
     res.sendStatus(204);
   });
@@ -261,6 +270,18 @@ export function registerTickets(api:Router) {
     } finally {
       release();
     }
+  });
+  api.delete("/attachments/:attachmentId",async(req,res)=>{
+    editors(req);
+    const id=param(req.params.attachmentId);
+    await db.$transaction(async tx=>{
+      const file=await tx.attachment.findFirst({where:{id,ticket:{project:scope(req.actor)}},select:{ticketId:true,name:true}});
+      check(file,404,"Attachment not found.");
+      await ticketAccess(req.actor,file.ticketId,true,tx);
+      await tx.attachment.delete({where:{id}});
+      await activity(tx,req.actor.id,"Removed attachment",{attachmentId:id,name:file.name},file.ticketId);
+    });
+    res.sendStatus(204);
   });
   api.get("/attachments/:attachmentId",async(req,res)=>{
     const file=await db.attachment.findFirst({where:{id:param(req.params.attachmentId),ticket:{project:scope(req.actor)}}});

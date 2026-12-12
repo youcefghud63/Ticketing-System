@@ -153,9 +153,11 @@ test("T4 metrics select the right project and dashboard computes resolution dura
   ticket(orbit.db,project(orbit.db).id,dev.userId!,{status:"Done",estimate:100});
   const metrics=await (await dev.send("GET",p.path+"/metrics")).json();
   expect(metrics).toHaveLength(2);
+  expect(metrics[0]).not.toHaveProperty("sprintId");
+  expect(metrics[0]).not.toHaveProperty("estimate");
   expect(metrics).toEqual(expect.arrayContaining([
-    expect.objectContaining({status:"Done",priority:"High",createdAt:created,resolvedAt:resolved,estimate:5,assignee:{name:"Jordan Lee"}}),
-    expect.objectContaining({status:"To Do",priority:"Low",resolvedAt:null,estimate:2,assignee:null})
+    expect.objectContaining({status:"Done",priority:"High",createdAt:created,resolvedAt:resolved,assignee:{name:"Jordan Lee"}}),
+    expect.objectContaining({status:"To Do",priority:"Low",resolvedAt:null,assignee:null})
   ]));
   await visit(page,dev,p.path+"/dashboard");
   const summary=(label:string)=>page.locator(".stats .panel").filter({has:page.getByText(label,{exact:true})});

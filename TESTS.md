@@ -16,10 +16,12 @@ The Playwright worker fixture creates a fresh temporary SQLite database and star
 
 ## Coverage
 
-- **T1:** All 42 method/path entries from the audit route map, including anonymous and authenticated calls, a non-member, Reporter, Developer, Project Manager, and Admin. Additional cases cover project membership for managers, ownership of comments/views/notifications, cross-project IDs in paths and payloads, and archived project writes. Public auth routes are exercised separately so actor testing does not exhaust the login limit on the main test server.
+- **T1:** All 43 method/path entries in the updated route map, including anonymous and authenticated calls, a non-member, Reporter, Developer, Project Manager, and Admin. Additional cases cover project membership for managers, ownership of comments/views/notifications, cross-project IDs in paths and payloads, and archived project writes. Public auth routes are exercised separately so actor testing does not exhaust the login limit on the main test server.
 - **T2:** Valid PNG and PDF round trips, malformed/truncated files, spoofed MIME, oversized and multi-file uploads, and production cookie flags. The session test covers registration, failed access without a session, CSRF, logout, and signing in again.
 - **T3/T4:** 53-ticket pagination through API and Chromium, navigation with selection, saved-view deletion, member removal, notification pagination, completed and boundary-date overdue behavior, CSV escaping, and project-scoped metrics and dashboard totals.
 - **T5:** Temporary database files are scoped to a Playwright worker or dedicated scenario and cleaned up on teardown. No suite writes to the application database.
+
+The feature audit suite exercises persisted audit details, notification navigation, sprint and swimlane ticket creation, and attachment deletion through the running app. The authorization matrix covers the new attachment removal endpoint, including archived projects.
 
 ## Audit regression status
 
@@ -55,4 +57,4 @@ Five samples were rerun in a disposable copy. Each temporary mutation caused the
 | T4 CSV escaping | Remove formula-prefix handling | The exported cell no longer contained the expected protective apostrophe. |
 | T4 project metrics | Remove project scope from the metrics query | The response returned more than the two expected project rows. |
 
-Local verification completed with 3 passing Vitest tests and 109 Playwright cases. The Playwright result contained 104 ordinary passes and 5 expected failures, with zero unexpected failures or skips.
+Local verification completed with 3 passing Vitest tests and 116 Playwright cases. The Playwright result contained 111 ordinary passes and 5 expected failures, with zero unexpected failures or skips.

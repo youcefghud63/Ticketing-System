@@ -42,7 +42,11 @@ export function registerProjects(api:Router) {
         const current=await tx.member.findMany({where:{projectId:id,userId:{in:remove}},select:{userId:true}});
         const removals=current.map(member=>member.userId);
         if(removals.length) {
+          const affected=await tx.ticket.findMany({where:{projectId:id,assigneeId:{in:removals}},select:{id:true,assigneeId:true}});
+          if(affected.length) await tx.activity.createMany({data:affected.map(ticket=>({actorId:req.actor.id,ticketId:ticket.id,action:"Unassigned removed member",detail:{projectId:id,from:ticket.assigneeId,to:null}}))});
           await tx.ticket.updateMany({where:{projectId:id,assigneeId:{in:removals}},data:{assigneeId:null}});
+          const watches=await tx.watch.findMany({where:{ticket:{projectId:id},userId:{in:removals}},select:{userId:true,ticketId:true}});
+          if(watches.length)await tx.activity.createMany({data:watches.map(watch=>({actorId:req.actor.id,ticketId:watch.ticketId,action:"Removed former member watch",detail:{projectId:id,userId:watch.userId}}))});
           await tx.watch.deleteMany({where:{ticket:{projectId:id},userId:{in:removals}}});
           await tx.member.deleteMany({where:{projectId:id,userId:{in:removals}}});
         }
@@ -59,7 +63,9 @@ export function registerProjects(api:Router) {
     const input=z.object({name,color}).parse(req.body);
     const label=await db.$transaction(async tx=>{
       await projectAccess(req.actor,projectId,true,tx);
-      return tx.label.create({data:{...input,projectId}});
+      const label=await tx.label.create({data:{...input,projectId}});
+      await activity(tx,req.actor.id,"Created label",{projectId,label});
+      return label;
     });
     res.status(201).json(label);
   });
@@ -69,8 +75,11 @@ export function registerProjects(api:Router) {
     const input=z.object({name,color}).partial().parse(req.body);
     res.json(await db.$transaction(async tx=>{
       await projectAccess(req.actor,projectId,true,tx);
-      check(await tx.label.findFirst({where:{id,projectId}}),404,"Label not found.");
-      return tx.label.update({where:{id},data:input});
+      const before=await tx.label.findFirst({where:{id,projectId}});
+      check(before,404,"Label not found.");
+      const after=await tx.label.update({where:{id},data:input});
+      await activity(tx,req.actor.id,"Updated label",{projectId,before,after});
+      return after;
     }));
   });
   api.delete("/projects/:projectId/labels/:labelId",async(req,res)=>{
@@ -79,7 +88,10 @@ export function registerProjects(api:Router) {
     const id=param(req.params.labelId);
     await db.$transaction(async tx=>{
       await projectAccess(req.actor,projectId,true,tx);
-      check((await tx.label.deleteMany({where:{id,projectId}})).count,404,"Label not found.");
+      const label=await tx.label.findFirst({where:{id,projectId}});
+      check(label,404,"Label not found.");
+      await tx.label.delete({where:{id}});
+      await activity(tx,req.actor.id,"Deleted label",{projectId,label});
     });
     res.sendStatus(204);
   });

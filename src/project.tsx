@@ -1,21 +1,21 @@
-import { useContext, useMemo, useState } from "react";
+import { useContext, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type KeyboardCoordinateGetter } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, Columns3, Download, GripVertical, List, MessageSquare, Plus, SlidersHorizontal } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Columns3, Download, GripVertical, List, MessageSquare, Plus, SlidersHorizontal } from "lucide-react";
 import { priorities, statuses, types, type Filters } from "../shared/model";
 import { api, dateOnly, formatDate, ref, ToastContext, today, useAction, useApi, type Project, type SavedView, type Ticket, type TicketPage, type User } from "./api";
 import { Avatar, Empty, ErrorText, IconButton, Loading, Modal, Options, PriorityIcon, StatusIcon, TypeIcon } from "./ui";
-import { TicketDetail } from "./ticket";
+import { TicketDetail, type TicketDefaults } from "./ticket";
 import { Sprints } from "./views";
 
 type OpenTicket=(id:number)=>void;
-export function ProjectView({project,user,view,onCreate}:{project:Project;user:User;view:string;onCreate:(status:string)=>void}) {
+export function ProjectView({project,user,view,onCreate}:{project:Project;user:User;view:string;onCreate:(defaults:TicketDefaults)=>void}) {
   const [params,setParams]=useSearchParams(), [filters,setFilters]=useState<Filters>({}),[visible,setVisible]=useState(false),[lane,setLane]=useState("None"),[selectedView,setSelectedView]=useState(""),[page,setPage]=useState(1),[saveOpen,setSaveOpen]=useState(false);
   const [selected,setSelected]=useState<number[]>([]);
-  const [sprint,setSprint]=useState<number|null>(null);
+  const sprint=project.sprints.find(item=>item.id===Number(params.get("sprint")))?.id??null;
   const cache=useQueryClient(), toast=useContext(ToastContext),action=useAction();
   const activeFilters={...filters,...(view==="backlog"?{status:"Backlog"}:view==="sprints"&&sprint?{sprintId:sprint}:{})};
   const queryString=new URLSearchParams(Object.entries(activeFilters).filter(([,value])=>value!==undefined).map(([key,value])=>[key,String(value)]));
@@ -24,7 +24,7 @@ export function ProjectView({project,user,view,onCreate}:{project:Project;user:U
   const result=useApi<TicketPage>(queryPath,view!=="sprints"||sprint!==null);
   const views=useApi<SavedView[]>(base+"/views");
   const tickets=result.data?.tickets??[], ticketId=Number(params.get("ticket")), editable=user.role!=="Reporter"&&!project.archived;
-  function open(id:number){setParams({ticket:String(id)},{replace:true})}
+  function open(id:number){setParams(previous=>{previous.set("ticket",String(id));return previous},{replace:true})}
   function changeFilters(next:Filters){setFilters(next);setPage(1);setSelected([])}
   async function move(ticketId:number,status:string) {
     const ticket=tickets.find(item=>item.id===ticketId);
@@ -51,7 +51,7 @@ export function ProjectView({project,user,view,onCreate}:{project:Project;user:U
     <div className="project-tabs tabs"><Link className={view==="board"?"active":""} to={base+"/board" } onClick={()=>{setPage(1);setSelected([])}}><Columns3 size={16}/> Board</Link><Link className={view==="list"?"active":""} to={base+"/list"} onClick={()=>{setPage(1);setSelected([])}}><List size={16}/> List</Link>
       {["backlog","sprints"].includes(view)&&<span className="active">{view==="backlog"?"Backlog":"Sprints"}</span>}
     </div>
-    {view==="sprints"&&<Sprints project={project} user={user} sprint={sprint} select={id=>{setSprint(id);setPage(1);setSelected([])}}/>}
+    {view==="sprints"&&<Sprints project={project} user={user} sprint={sprint} select={id=>{setParams(previous=>{if(id)previous.set("sprint",String(id));else previous.delete("sprint");return previous});setPage(1);setSelected([])}}/>}
     {(view!=="sprints"||sprint!==null)&&<>
       <div className="view-toolbar"><div className="inline"><button className={"button "+(visible?"pressed":"")} onClick={()=>setVisible(!visible)} aria-expanded={visible}><SlidersHorizontal size={16}/> Filter {Object.keys(filters).length>0&&<span className="count">{Object.keys(filters).length}</span>}</button>
         <select aria-label="Saved views" value={selectedView} onChange={event=>{const value=event.target.value;setSelectedView(value);changeFilters(views.data?.find(item=>String(item.id)===value)?.filters??{})}}><option value="">All tickets</option>{views.data?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select>
@@ -59,13 +59,13 @@ export function ProjectView({project,user,view,onCreate}:{project:Project;user:U
       </div>
       <div className="inline"><span className="ticket-total">{result.data?.total??0} tickets</span>{view==="board"&&<select aria-label="Group board by" value={lane} onChange={e=>setLane(e.target.value)}><option value="None">Group: status</option><option value="Assignee">Swimlanes: assignee</option><option value="Priority">Swimlanes: priority</option></select>}</div></div>
       {visible&&<FiltersBar project={project} filters={filters} change={(next)=>{setSelectedView("");changeFilters(next)}} hideStatus={view==="backlog"} hideSprint={view==="sprints"}/>}
-      {result.isPending?<Loading/>:result.error?<ErrorText error={result.error}/>:view==="board"?<Board tickets={tickets} lane={lane} open={open} onCreate={project.archived?undefined:onCreate} editable={editable} move={move}/>:tickets.length===0?<Empty title="No tickets in this view">{!project.archived&&<button className="button" onClick={()=>onCreate("Backlog")}><Plus size={16}/> New ticket</button>}</Empty>:<>
+      {result.isPending?<Loading/>:result.error?<ErrorText error={result.error}/>:view==="board"?<Board tickets={tickets} lane={lane} open={open} onCreate={project.archived?undefined:onCreate} editable={editable} move={move}/>:tickets.length===0?<Empty title="No tickets in this view">{!project.archived&&<button className="button" onClick={()=>onCreate({status:"Backlog",sprintId:view==="sprints"?sprint:null})}><Plus size={16}/> New ticket</button>}</Empty>:<>
         {editable&&selected.length>0&&<Bulk project={project} ids={selected} finish={()=>setSelected([])}/>}
         <TicketTable key={view} tickets={tickets} open={open} editable={editable} project={project} selected={selected} setSelected={setSelected} reorder={view==="backlog"&&editable&&Object.keys(filters).length===0?reorder:undefined}/>
       </>}
       {(result.data?.total??0)>50&&<div className="pagination"><IconButton label="Previous page" disabled={page===1} onClick={()=>{setPage(page-1);setSelected([])}}><ChevronLeft size={17}/></IconButton><span>Page {page} of {Math.ceil((result.data?.total??0)/50)}</span><IconButton label="Next page" disabled={page*50>=(result.data?.total??0)} onClick={()=>{setPage(page+1);setSelected([])}}><ChevronRight size={17}/></IconButton></div>}
     </>}
-    {ticketId>0&&<Modal title="Ticket details" side close={()=>setParams({},{replace:true})}><TicketDetail key={ticketId} id={ticketId} user={user} projects={[project]} side/></Modal>}
+    {ticketId>0&&<Modal title="Ticket details" side close={()=>setParams(previous=>{previous.delete("ticket");return previous},{replace:true})}><TicketDetail key={ticketId} id={ticketId} user={user} projects={[project]} side/></Modal>}
     {saveOpen&&<Modal title="Save filter view" close={()=>setSaveOpen(false)}><form className="dialog-content form-stack" onSubmit={async e=>{e.preventDefault();const name=new FormData(e.currentTarget).get("name");if(await action(base+"/views","POST",{name,filters},"View saved"))setSaveOpen(false)}}><label>View name<input name="name" autoFocus required maxLength={80}/></label><div className="form-actions">{selectedView&&<button type="button" className="button danger" onClick={async()=>{if(await action("/views/"+selectedView,"DELETE",undefined,"View deleted")){setSelectedView("");setSaveOpen(false)}}}>Delete selected view</button>}<button className="button primary">Save view</button></div></form></Modal>}
   </main>;
 }
@@ -93,12 +93,22 @@ const boardCoordinates:KeyboardCoordinateGetter=(event,{context,currentCoordinat
   return {x:currentCoordinates.x+target.left+target.width/2-context.collisionRect.left-context.collisionRect.width/2,y:currentCoordinates.y};
 };
 
-function Board({tickets,lane,open,onCreate,editable,move}:{tickets:Ticket[];lane:string;open:OpenTicket;onCreate?:(status:string)=>void;editable:boolean;move:(id:number,status:string)=>void}){
+function Board({tickets,lane,open,onCreate,editable,move}:{tickets:Ticket[];lane:string;open:OpenTicket;onCreate?:(defaults:TicketDefaults)=>void;editable:boolean;move:(id:number,status:string)=>void}){
   const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}),useSensor(KeyboardSensor,{coordinateGetter:boardCoordinates}));
-  const lanes=lane==="None"?[""]:lane==="Priority"?[...priorities].reverse():[...new Set(tickets.map(ticket=>ticket.assignee?.name??"Unassigned"))].sort();
+  const assignees=new Map(tickets.map(ticket=>[String(ticket.assignee?.id??"unassigned"),ticket.assignee?.name??"Unassigned"]));
+  const lanes=lane==="None"?[""]:lane==="Priority"?[...priorities].reverse():
+    [...assignees.keys()].sort((a,b)=>assignees.get(a)!.localeCompare(assignees.get(b)!));
+  function groupOf(ticket:Ticket){
+    return lane==="Priority"?ticket.priority:String(ticket.assignee?.id??"unassigned");
+  }
+  function defaults(status:string,group:string):TicketDefaults{
+    if(lane==="Priority")return {status,priority:group};
+    if(lane==="Assignee")return {status,assigneeId:Number(group)||null};
+    return {status};
+  }
   return <DndContext sensors={sensors} collisionDetection={args=>closestCenter({...args,droppableContainers:args.droppableContainers.filter(column=>column.data.current?.lane===args.active.data.current?.lane)})} onDragEnd={event=>{const status=event.over?.data.current?.status;if(status)move(Number(event.active.id),status)}}>
-    <div className="board-scroll">{(lanes.length?lanes:[""]).map(group=><section key={group} className="board-lane">{group&&<h2>{group}</h2>}<div className="board">
-      {statuses.map(status=><Column key={status} lane={group} status={status} tickets={tickets.filter(ticket=>ticket.status===status&&(!group||group===(lane==="Priority"?ticket.priority:ticket.assignee?.name??"Unassigned")))} open={open} editable={editable} onCreate={onCreate}/>)}
+    <div className="board-scroll">{(lanes.length?lanes:[""]).map(group=><section key={group} className="board-lane">{group&&<h2>{lane==="Assignee"?assignees.get(group):group}</h2>}<div className="board">
+      {statuses.map(status=><Column key={status} lane={group} status={status} tickets={tickets.filter(ticket=>ticket.status===status&&(!group||group===groupOf(ticket)))} open={open} editable={editable} onCreate={onCreate?status=>onCreate(defaults(status,group)):undefined}/>)}
     </div></section>)}</div>
   </DndContext>;
 }
@@ -119,22 +129,15 @@ function Card({ticket,open,editable,lane}:{ticket:Ticket;open:OpenTicket;editabl
     <div className="card-bottom"><div className="inline">{ticket.dueDate&&<span className={"due "+(dateOnly(ticket.dueDate)<today()&&ticket.status!=="Done"?"overdue":"")}><CalendarDays size={13}/>{formatDate(ticket.dueDate)}</span>}{ticket._count.comments>0&&<span className="comments-count" title={ticket._count.comments+" comments"}><MessageSquare size={13}/>{ticket._count.comments}</span>}</div><Avatar user={ticket.assignee}/></div>
   </article>;
 }
-type SortKey="number"|"title"|"status"|"priority"|"assignee"|"dueDate";
 function TicketTable({tickets,open,editable,project,selected,setSelected,reorder}:{tickets:Ticket[];open:OpenTicket;editable:boolean;project:Project;selected:number[];setSelected:(ids:number[])=>void;reorder?:(ids:number[])=>void}) {
-  const [sort,setSort]=useState<{key:SortKey;dir:number}|null>(null),action=useAction();
-  const rows=useMemo(()=>sort?[...tickets].sort((a,b)=>{
-    if(sort.key==="number")return(a.number-b.number)*sort.dir;
-    if(sort.key==="priority")return(priorities.findIndex(value=>value===a.priority)-priorities.findIndex(value=>value===b.priority))*sort.dir;
-    const val=(ticket:Ticket)=>sort.key==="assignee"?ticket.assignee?.name??"":String(ticket[sort.key]??"");
-    return val(a).localeCompare(val(b))*sort.dir;
-  }):tickets,[tickets,sort]);
+  const rows=tickets, action=useAction();
   const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}),useSensor(KeyboardSensor,{coordinateGetter:sortableKeyboardCoordinates}));
-  const canDrag=!!reorder&&!sort;
+  const canDrag=!!reorder;
   function drag(event:DragEndEvent){if(event.over&&event.active.id!==event.over.id&&canDrag)reorder?.(arrayMove(rows.map(row=>row.id),rows.findIndex(row=>row.id===event.active.id),rows.findIndex(row=>row.id===event.over?.id)))}
   const all=rows.length>0&&rows.every(row=>selected.includes(row.id));
-  const sortColumns=[["number","ID"],["title","Title"],["status","Status"],["priority","Priority"],["assignee","Assignee"],["dueDate","Due date"]] as const;
+  const columns=["ID","Title","Status","Priority","Assignee","Due date"];
   return <DndContext sensors={sensors} onDragEnd={drag} collisionDetection={closestCenter}><SortableContext items={rows.map(row=>row.id)} strategy={verticalListSortingStrategy}>
-    <div className="table-wrap">{reorder&&sort&&<button className="text-button" onClick={()=>setSort(null)}>Restore backlog order</button>}<table><thead><tr>{editable&&<th><input type="checkbox" aria-label="Select all visible tickets" checked={all} onChange={e=>setSelected(e.target.checked?rows.map(row=>row.id):[])}/></th>}{canDrag&&<th><span className="sr-only">Reorder</span></th>}{sortColumns.map(([key,label])=><th key={key} aria-sort={sort?.key===key?(sort.dir===1?"ascending":"descending"):undefined}><button onClick={()=>setSort({key,dir:sort?.key===key?-sort.dir:1})}>{label}{sort?.key===key&&(sort.dir===1?<ArrowUp size={13}/>:<ArrowDown size={13}/>)}</button></th>)}</tr></thead>
+    <div className="table-wrap"><table><thead><tr>{editable&&<th><input type="checkbox" aria-label="Select all visible tickets" checked={all} onChange={e=>setSelected(e.target.checked?rows.map(row=>row.id):[])}/></th>}{canDrag&&<th><span className="sr-only">Reorder</span></th>}{columns.map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
     <tbody>{rows.map(ticket=><TicketRow key={ticket.id} ticket={ticket} open={open} editable={editable} project={project} selected={selected.includes(ticket.id)} toggle={checked=>setSelected(checked?[...selected,ticket.id]:selected.filter(id=>id!==ticket.id))} draggable={canDrag} patch={(data)=>void action("/tickets/"+ticket.id,"PATCH",data)}/>)}</tbody></table></div>
   </SortableContext></DndContext>;
 }

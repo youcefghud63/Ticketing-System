@@ -15,7 +15,8 @@ function Description({value,onChange}:{value:string;onChange:(value:string)=>voi
   return <div className="description-editor"><div className="between"><strong>Description</strong><button className="text-button" type="button" onClick={()=>setPreview(!preview)}>{preview?"Write Markdown":"Preview Markdown"}</button></div>
     {preview?<div className="markdown preview"><TicketMarkdown>{value||"*No description yet.*"}</TicketMarkdown></div>:<textarea aria-label="Description" placeholder="Write a description in Markdown…" rows={4} maxLength={40000} value={value} onChange={e=>onChange(e.target.value)}/>}</div>;
 }
-export function TicketForm({project,status,close}:{project:Project;status:string;close:()=>void}) {
+export type TicketDefaults={status:string;priority?:string;assigneeId?:number|null;sprintId?:number|null};
+export function TicketForm({project,defaults,close}:{project:Project;defaults:TicketDefaults;close:()=>void}) {
   const [description,setDescription]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const action=useAction();
   async function submit(event:FormEvent<HTMLFormElement>){
@@ -32,12 +33,12 @@ export function TicketForm({project,status,close}:{project:Project;status:string
     <div className="muted">{project.name}</div><label>Title<input name="title" autoFocus required maxLength={200} placeholder="What needs to be done?"/></label>
     <Description value={description} onChange={setDescription}/>
     <div className="fields">
-      <label>Status<select name="status" defaultValue={status}><Options values={statuses}/></select></label>
+      <label>Status<select name="status" defaultValue={defaults.status}><Options values={statuses}/></select></label>
       <label>Type<select name="type"><Options values={["Task","Bug","Feature","Improvement"]}/></select></label>
-      <label>Priority<select name="priority" defaultValue="Medium"><Options values={priorities}/></select></label>
-      <label>Assignee<select name="assigneeId"><option value="">Unassigned</option>{project.members.map(({user})=><option key={user.id} value={user.id}>{user.name}</option>)}</select></label>
+      <label>Priority<select name="priority" defaultValue={defaults.priority??"Medium"}><Options values={priorities}/></select></label>
+      <label>Assignee<select name="assigneeId" defaultValue={defaults.assigneeId??""}><option value="">Unassigned</option>{project.members.map(({user})=><option key={user.id} value={user.id}>{user.name}</option>)}</select></label>
       <label>Due date<input name="dueDate" type="date"/></label><label>Story points<input name="estimate" type="number" min={0} max={100}/></label>
-      <label>Sprint<select name="sprintId"><option value="">No sprint</option>{project.sprints.map(sprint=><option value={sprint.id} key={sprint.id}>{sprint.name}</option>)}</select></label>
+      <label>Sprint<select name="sprintId" defaultValue={defaults.sprintId??""}><option value="">No sprint</option>{project.sprints.map(sprint=><option value={sprint.id} key={sprint.id}>{sprint.name}</option>)}</select></label>
     </div>
     {!!project.labels.length&&<fieldset><legend>Labels</legend><div className="check-list">{project.labels.map(label=><label key={label.id}><input type="checkbox" name="labelIds" value={label.id}/>{label.name}</label>)}</div></fieldset>}
     {error&&<ErrorText error={new Error(error)}/>}
@@ -79,7 +80,7 @@ function TicketContent({ticket,project,user,side}:{ticket:Detail;project:Project
           {editable&&<ParentPicker project={project} ticket={ticket} onSave={id=>void patch({parentId:id})}/>}
           {!editable&&!ticket.parent&&!ticket.subtasks.length&&!ticket.incoming.length&&!ticket.outgoing.length&&<p className="muted">No related tickets.</p>}
         </div>
-        <div className="detail-section"><h2>Attachments</h2>{ticket.attachments.map(file=><a key={file.id} className="attachment" href={"/api/attachments/"+file.id}><FileText size={17}/>{file.name}<small>{Math.ceil(file.size/1024)} KB</small></a>)}
+        <div className="detail-section"><h2>Attachments</h2>{ticket.attachments.map(file=><div key={file.id} className="between"><a className="attachment" href={"/api/attachments/"+file.id}><FileText size={17}/>{file.name}<small>{Math.ceil(file.size/1024)} KB</small></a>{editable&&<IconButton label={"Remove "+file.name} onClick={()=>void action("/attachments/"+file.id,"DELETE",undefined,"Attachment removed")}><Trash2 size={16}/></IconButton>}</div>)}
           {!ticket.attachments.length&&<p className="muted">No attachments yet.</p>}
           {editable&&<label className="button file-label"><Paperclip size={16}/> Attach file <input type="file" aria-label="Attach a PNG, JPEG or PDF file" accept="image/png,image/jpeg,application/pdf" onChange={async e=>{const file=e.target.files?.[0];e.target.value="";if(file){const data=new FormData();data.set("file",file);await action(path+"/attachments","POST",data,"File attached")}}}/></label>}
         </div>

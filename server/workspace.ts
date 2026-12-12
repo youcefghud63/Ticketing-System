@@ -12,7 +12,9 @@ export function registerWorkspace(api:Router) {
     const input=sprintInput.parse(req.body);
     const sprint=await db.$transaction(async tx=>{
       await projectAccess(req.actor,projectId,true,tx);
-      return tx.sprint.create({data:{projectId,name:input.name,startsAt:new Date(input.startsAt),endsAt:new Date(input.endsAt)}});
+      const sprint=await tx.sprint.create({data:{projectId,name:input.name,startsAt:new Date(input.startsAt),endsAt:new Date(input.endsAt)}});
+      await activity(tx,req.actor.id,"Created sprint",{projectId,sprintId:sprint.id,...input});
+      return sprint;
     });
     res.status(201).json(sprint);
   });
@@ -75,7 +77,7 @@ export function registerWorkspace(api:Router) {
   api.get("/projects/:projectId/metrics",async(req,res)=>{
     const projectId=param(req.params.projectId);
     await projectAccess(req.actor,projectId);
-    const tickets=await db.ticket.findMany({where:{projectId,project:scope(req.actor)},select:{createdAt:true,resolvedAt:true,status:true,priority:true,sprintId:true,estimate:true,assignee:{select:{name:true}}}});
+    const tickets=await db.ticket.findMany({where:{projectId,project:scope(req.actor)},select:{createdAt:true,resolvedAt:true,status:true,priority:true,assignee:{select:{name:true}}}});
     res.json(tickets);
   });
   api.get("/notifications",async(req,res)=>{
@@ -83,8 +85,8 @@ export function registerWorkspace(api:Router) {
     const due=await db.ticket.findMany({where:{assigneeId:userId,status:{not:"Done"},dueDate:{gte:new Date(now.toISOString().slice(0,10)),lte:new Date(+now+3*86_400_000)},project:{...access,archived:false}},select:{id:true,title:true,dueDate:true},take:100});
     for(const ticket of due) await notify(db,ticket.id,[userId],"due",ticket.title+" is due soon",undefined,"due:"+ticket.id+":"+ticket.dueDate?.toISOString());
     const where={userId,ticket:{project:access}}, page=takePage(req.query.page);
-    const [items,unread]=await Promise.all([db.notice.findMany({where,orderBy:{id:"desc"},skip:(page-1)*30,take:30}),db.notice.count({where:{...where,read:false}})]);
-    res.json({items,unread});
+    const [items,unread]=await Promise.all([db.notice.findMany({where,orderBy:{id:"desc"},skip:(page-1)*30,take:31}),db.notice.count({where:{...where,read:false}})]);
+    res.json({items:items.slice(0,30),unread,hasMore:items.length>30});
   });
   api.post("/notifications/read",async(req,res)=>{
     const noticeId=z.object({id:z.number().int().positive().optional()}).parse(req.body).id;
