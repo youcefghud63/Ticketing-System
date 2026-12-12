@@ -38,7 +38,6 @@ test("B1 switching to Backlog resets pagination and selection",async ({orbit,acc
   const backlog=page.getByRole("navigation").getByRole("link",{name:"Backlog",exact:true});
   await backlog.click();
   await expect(page).toHaveURL(new RegExp(p.path+"/backlog$"));
-  test.fail(true,"B1: route changes keep the previous view's page and selected IDs");
   await expect(page.getByRole("button",{name:"Only backlog ticket",exact:true})).toBeVisible({timeout:2500});
   await expect(page.getByText("1 selected")).toHaveCount(0);
 });
@@ -72,11 +71,10 @@ test("B2 deleting the applied view clears its filters in the browser",async ({or
   await page.getByRole("button",{name:"Delete selected view",exact:true}).click();
   await expect(views).toHaveValue("");
   await expect.poll(async()=>await (await dev.send("GET",p.path+"/views")).json()).toEqual([]);
-  test.fail(true,"B2: deleting the applied view leaves the old filters attached");
   await expect(page.getByRole("button",{name:"Low item",exact:true})).toBeVisible({timeout:2500});
 });
 
-test("T3 explicitly replacing members revokes access and clears removed assignments and watches",async ({orbit,account}) => {
+test("T3 explicitly removing a member revokes access and clears removed assignments and watches",async ({orbit,account}) => {
   const dev=await account("developer"), admin=await account("admin");
   const p=project(orbit.db,[dev.userId!]);
   const t=ticket(orbit.db,p.id,admin.userId!,{assignee:dev.userId!});
@@ -84,7 +82,7 @@ test("T3 explicitly replacing members revokes access and clears removed assignme
   expect((await dev.send("PUT",path+"/watch",{data:{enabled:true}})).status()).toBe(204);
   const previous=await (await dev.send("GET",path)).json();
   expect(previous).toMatchObject({assigneeId:dev.userId,watches:[{userId:dev.userId}]});
-  const update=await admin.send("PATCH",p.path,{data:{memberIds:[admin.userId]}});
+  const update=await admin.send("PATCH",p.path,{data:{memberChanges:{add:[admin.userId],remove:[dev.userId]}}});
   expect(update.status()).toBe(200);
   expect((await update.json()).members.map((row:{userId:number})=>row.userId)).toEqual([admin.userId]);
   expect((await dev.send("GET",path)).status()).toBe(404);
@@ -110,9 +108,11 @@ test("B7 saving only the project name preserves members outside the directory ca
   try {
     const p=project(orbit.db,[admin.userId!,omitted]);
     const t=ticket(orbit.db,p.id,admin.userId!,{assignee:omitted});
+    orbit.db.prepare("INSERT INTO Watch (ticketId,userId) VALUES (?,?)").run(t.id,omitted);
     const before=await (await admin.send("GET","/tickets/"+t.id)).json();
     expect(before.assigneeId).toBe(omitted);
     await visit(page,admin,p.path+"/settings");
+    await expect(page.getByRole("checkbox",{name:"ZZZ 1001"})).toBeChecked();
     await page.getByLabel("Name",{exact:true}).fill("Only the name changed");
     const [response]=await Promise.all([
       page.waitForResponse(r=>r.request().method()==="PATCH"&&r.url().endsWith("/api"+p.path)),
@@ -122,8 +122,10 @@ test("B7 saving only the project name preserves members outside the directory ca
     const saved=await response.json();
     expect(saved.name).toBe("Only the name changed");
     const assigned=await (await admin.send("GET","/tickets/"+t.id)).json();
-    test.fail(true,"B7: a name edit replaces members with the capped picker selection");
+    expect(response.request().postDataJSON()).not.toHaveProperty("memberChanges");
+    expect(response.request().postDataJSON()).not.toHaveProperty("memberIds");
     expect({retained:saved.members.some((row:{userId:number})=>row.userId===omitted),assignee:assigned.assigneeId}).toEqual({retained:true,assignee:omitted});
+    expect(orbit.db.prepare("SELECT userId FROM Watch WHERE ticketId=?").get(t.id)).toEqual({userId:omitted});
   } finally { orbit.db.prepare("DELETE FROM User WHERE email LIKE ?").run("scale-%@audit.test"); }
 });
 
@@ -149,9 +151,11 @@ test("T4 metrics select the right project and dashboard computes resolution dura
   ticket(orbit.db,project(orbit.db).id,dev.userId!,{status:"Done",estimate:100});
   const metrics=await (await dev.send("GET",p.path+"/metrics")).json();
   expect(metrics).toHaveLength(2);
+  expect(metrics[0]).not.toHaveProperty("sprintId");
+  expect(metrics[0]).not.toHaveProperty("estimate");
   expect(metrics).toEqual(expect.arrayContaining([
-    expect.objectContaining({status:"Done",priority:"High",createdAt:created,resolvedAt:resolved,estimate:5,assignee:{name:"Jordan Lee"}}),
-    expect.objectContaining({status:"To Do",priority:"Low",resolvedAt:null,estimate:2,assignee:null})
+    expect.objectContaining({status:"Done",priority:"High",createdAt:created,resolvedAt:resolved,assignee:{id:dev.userId,name:"Jordan Lee"}}),
+    expect.objectContaining({status:"To Do",priority:"Low",resolvedAt:null,assignee:null})
   ]));
   await visit(page,dev,p.path+"/dashboard");
   const summary=(label:string)=>page.locator(".stats .panel").filter({has:page.getByText(label,{exact:true})});
@@ -205,7 +209,6 @@ test.describe("T4 calendar boundaries",()=>{
     expect(response.status()).toBe(200);
     const data=await response.json();
     expect(data.tickets.some((row:{id:number})=>row.id===open.id)).toBe(true);
-    test.fail(true,"B3: the project filter includes completed tickets");
     expect(data.tickets.map((row:{id:number})=>row.id)).toEqual([open.id]);
   });
 
@@ -225,7 +228,6 @@ test.describe("T4 calendar boundaries",()=>{
         const response=await dev.send("GET",p.path+"/tickets?due=overdue");
         expect(response.status()).toBe(200);
         const {tickets}=await response.json();
-        test.fail(true,"B3: the project filter and browser compare different calendar days");
         expect(tickets.some((item:{id:number})=>item.id===t.id)).toBe(badge);
       } finally { await dev.client.dispose(); }
     } finally { await server.close(); }

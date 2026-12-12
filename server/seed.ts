@@ -26,7 +26,12 @@ const infra=["Add deployment health checks","Rotate staging credentials","Track 
 const titles=[website,mobile,infra];
 const offset=(days:number)=>new Date(Date.now()+days*86400000);
 async function seed() {
-  const password=await bcrypt.hash("OrbitDemo123!",12);
+  if (process.env.NODE_ENV === "production") throw new Error("Demo seeding is disabled in production.");
+  const demoPassword = process.env.ORBIT_DEMO_PASSWORD;
+  if (!demoPassword || new TextEncoder().encode(demoPassword).length > 72 || demoPassword.length < 8)
+    throw new Error("Set ORBIT_DEMO_PASSWORD to a password of at least 8 characters and at most 72 UTF-8 bytes.");
+  await import("./init-db");
+  const password=await bcrypt.hash(demoPassword,12);
   await db.$transaction(async tx=>{
     if(await tx.user.count()) {
       console.log("Database already contains users. Demo seed skipped.");
@@ -52,6 +57,6 @@ async function seed() {
       }
     }
   },{timeout:30000});
-  console.log("Demo login: alex@orbit.test / OrbitDemo123!");
+  console.log("Demo account: alex@orbit.test");
 }
 seed().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>db.$disconnect());

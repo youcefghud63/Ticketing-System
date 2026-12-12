@@ -8,7 +8,7 @@ export function registerProjects(api:Router) {
   api.get("/projects",async(req,res)=>res.json(await db.project.findMany({where:scope(req.actor),orderBy:[{archived:"asc"},{name:"asc"}],include:directory})));
   api.get("/people",async(req,res)=>{
     managers(req);
-    res.json(await db.user.findMany({select:person,orderBy:{name:"asc"},take:1000}));
+    res.json(await db.user.findMany({select:{id:true,name:true},orderBy:{name:"asc"},take:1000}));
   });
   api.post("/projects",async(req,res)=>{
     managers(req);
@@ -25,16 +25,34 @@ export function registerProjects(api:Router) {
   api.patch("/projects/:projectId",async(req,res)=>{
     managers(req);
     const id=param(req.params.projectId);
-    const previous=await projectAccess(req.actor,id);
-    const {memberIds,...fields}=projectPatch.parse(req.body);
-    const ids=memberIds && [...new Set([...memberIds,req.actor.id])];
-    if(ids) check(await db.user.count({where:{id:{in:ids}}})===ids.length,400,"Select existing project members.");
+    const {memberChanges,...fields}=projectPatch.parse(req.body);
+    const add=[...new Set(memberChanges?.add)];
+    const remove=[...new Set(memberChanges?.remove)];
+    check(!remove.includes(req.actor.id),400,"You cannot remove yourself from this project.");
     const result=await db.$transaction(async tx=>{
-      if(ids) {
-        await tx.ticket.updateMany({where:{projectId:id,assigneeId:{notIn:ids}},data:{assigneeId:null}});
-        await tx.watch.deleteMany({where:{ticket:{projectId:id},userId:{notIn:ids}}});
+      const previous=await projectAccess(req.actor,id,false,tx);
+      check(!previous.archived||(fields.archived===false&&Object.keys(req.body).length===1),409,"Restore this project before editing it.");
+      if(add.length) {
+        check(await tx.user.count({where:{id:{in:add}}})===add.length,400,"Select existing project members.");
+        const current=await tx.member.findMany({where:{projectId:id,userId:{in:add}},select:{userId:true}});
+        const existing=new Set(current.map(member=>member.userId));
+        const additions=add.filter(userId=>!existing.has(userId));
+        if(additions.length) await tx.member.createMany({data:additions.map(userId=>({projectId:id,userId}))});
       }
-      const updated=await tx.project.update({where:{id},data:{...fields,...(ids?{members:{deleteMany:{},create:ids.map(userId=>({userId}))}}:{})},include:directory});
+      if(remove.length) {
+        const current=await tx.member.findMany({where:{projectId:id,userId:{in:remove}},select:{userId:true}});
+        const removals=current.map(member=>member.userId);
+        if(removals.length) {
+          const affected=await tx.ticket.findMany({where:{projectId:id,assigneeId:{in:removals}},select:{id:true,assigneeId:true}});
+          if(affected.length) await tx.activity.createMany({data:affected.map(ticket=>({actorId:req.actor.id,ticketId:ticket.id,action:"Unassigned removed member",detail:{projectId:id,from:ticket.assigneeId,to:null}}))});
+          await tx.ticket.updateMany({where:{projectId:id,assigneeId:{in:removals}},data:{assigneeId:null}});
+          const watches=await tx.watch.findMany({where:{ticket:{projectId:id},userId:{in:removals}},select:{userId:true,ticketId:true}});
+          if(watches.length)await tx.activity.createMany({data:watches.map(watch=>({actorId:req.actor.id,ticketId:watch.ticketId,action:"Removed former member watch",detail:{projectId:id,userId:watch.userId}}))});
+          await tx.watch.deleteMany({where:{ticket:{projectId:id},userId:{in:removals}}});
+          await tx.member.deleteMany({where:{projectId:id,userId:{in:removals}}});
+        }
+      }
+      const updated=await tx.project.update({where:{id},data:fields,include:directory});
       await activity(tx,req.actor.id,"Updated project",{project:previous.key,fields:Object.keys(req.body)});
       return updated;
     });
@@ -43,27 +61,46 @@ export function registerProjects(api:Router) {
   api.post("/projects/:projectId/labels",async(req,res)=>{
     managers(req);
     const projectId=param(req.params.projectId);
-    await projectAccess(req.actor,projectId,true);
-    res.status(201).json(await db.label.create({data:{...z.object({name,color}).parse(req.body),projectId}}));
+    const input=z.object({name,color}).parse(req.body);
+    const label=await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,true,tx);
+      const label=await tx.label.create({data:{...input,projectId}});
+      await activity(tx,req.actor.id,"Created label",{projectId,label});
+      return label;
+    });
+    res.status(201).json(label);
   });
   api.patch("/projects/:projectId/labels/:labelId",async(req,res)=>{
     managers(req);
     const projectId=param(req.params.projectId), id=param(req.params.labelId);
-    await projectAccess(req.actor,projectId,true);
-    check(await db.label.findFirst({where:{id,projectId}}),404,"Label not found.");
-    res.json(await db.label.update({where:{id},data:z.object({name,color}).partial().parse(req.body)}));
+    const input=z.object({name,color}).partial().parse(req.body);
+    res.json(await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,true,tx);
+      const before=await tx.label.findFirst({where:{id,projectId}});
+      check(before,404,"Label not found.");
+      const after=await tx.label.update({where:{id},data:input});
+      await activity(tx,req.actor.id,"Updated label",{projectId,before,after});
+      return after;
+    }));
   });
   api.delete("/projects/:projectId/labels/:labelId",async(req,res)=>{
     managers(req);
     const projectId=param(req.params.projectId);
-    await projectAccess(req.actor,projectId,true);
-    check((await db.label.deleteMany({where:{id:param(req.params.labelId),projectId}})).count,404,"Label not found.");
+    const id=param(req.params.labelId);
+    await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,true,tx);
+      const label=await tx.label.findFirst({where:{id,projectId}});
+      check(label,404,"Label not found.");
+      await tx.label.delete({where:{id}});
+      await activity(tx,req.actor.id,"Deleted label",{projectId,label});
+    });
     res.sendStatus(204);
   });
   api.get("/admin/users",async(req,res)=>{
     admins(req);
     const page=takePage(req.query.page);
-    res.json(await db.user.findMany({select:person,orderBy:{name:"asc"},skip:50*(page-1),take:50}));
+    const rows=await db.user.findMany({select:person,orderBy:[{name:"asc"},{id:"asc"}],skip:50*(page-1),take:51});
+    res.json(req.query.pageInfo==="1"?{items:rows.slice(0,50),hasMore:rows.length>50}:rows.slice(0,50));
   });
   api.patch("/admin/users/:userId",async(req,res)=>{
     admins(req);
@@ -73,6 +110,7 @@ export function registerProjects(api:Router) {
       const previous=await tx.user.findUnique({where:{id},select:person});
       check(previous,404,"User not found.");
       const user=await tx.user.update({where:{id},data:{role},select:person});
+      if(previous.role!==role) await tx.session.deleteMany({where:{userId:id}});
       await activity(tx,req.actor.id,"Changed user role",{user:user.email,from:previous.role,to:role});
       return user;
     });
@@ -81,6 +119,7 @@ export function registerProjects(api:Router) {
   api.get("/admin/audit",async(req,res)=>{
     admins(req);
     const page=takePage(req.query.page);
-    res.json(await db.activity.findMany({orderBy:{id:"desc"},include:{actor:{select:person}},skip:50*(page-1),take:50}));
+    const rows=await db.activity.findMany({orderBy:{id:"desc"},include:{actor:{select:person}},skip:50*(page-1),take:51});
+    res.json(req.query.pageInfo==="1"?{items:rows.slice(0,50),hasMore:rows.length>50}:rows.slice(0,50));
   });
 }

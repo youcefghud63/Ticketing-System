@@ -19,6 +19,7 @@ model User {
   watches Watch[]
   notices Notice[]
   views SavedView[]
+  sessions Session[]
   activity Activity[]
 }
 model Project {
@@ -174,4 +175,13 @@ model SavedView {
   name String
   filters Json
   @@unique([userId,projectId,name])
+}
+
+model Session {
+  id        String   @id
+  userId    Int
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
 }

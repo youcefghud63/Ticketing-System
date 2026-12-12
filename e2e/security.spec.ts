@@ -1,5 +1,6 @@
 import { request as httpRequest } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
+import sharp from "sharp";
 import { test, expect, demoPassword, emails, openSession } from "./support/test";
 import { startOrbit } from "./support/server";
 import { makePdf, png, project, ticket, userId } from "./support/data";
@@ -10,15 +11,16 @@ const formats = [
 ];
 const pngHeader = png.subarray(0,8);
 
-test("T2 valid PNG and PDF round-trip as scoped downloads",async ({orbit,account}) => {
+test("T2 valid PNG, JPEG, and PDF round-trip as scoped downloads",async ({orbit,account}) => {
   const p=project(orbit.db);
   const t=ticket(orbit.db,p.id,userId(orbit.db,emails.developer));
   const dev=await account("developer");
-  for(const file of formats)
+  const valid=[...formats,{name:"valid.jpg",mimeType:"image/jpeg",buffer:await sharp(png).jpeg().toBuffer()}];
+  for(const file of valid)
     expect((await dev.send("POST","/tickets/"+t.id+"/attachments",{multipart:{file}})).status()).toBe(204);
   const detail=await (await dev.send("GET","/tickets/"+t.id)).json();
-  expect(detail.attachments).toHaveLength(2);
-  for(const file of formats){
+  expect(detail.attachments).toHaveLength(3);
+  for(const file of valid){
     const attachment=detail.attachments.find((item:{name:string})=>item.name===file.name);
     expect(attachment).toMatchObject({mime:file.mimeType,size:file.buffer.length});
     const download=await dev.send("GET","/attachments/"+attachment.id);
@@ -44,9 +46,14 @@ test("T2 upload checks contents, size, and the one-file limit",async ({orbit,acc
   expect(detail.attachments).toEqual([]);
 });
 
+const brokenPng=Buffer.from(png);
+brokenPng[brokenPng.indexOf(Buffer.from("IDAT"))+4]^=255;
+const badXref=Buffer.from(makePdf().toString("ascii").replace(/startxref\n\d+/,"startxref\n0"));
 for (const malformed of [
   {name:"header-only.png",mimeType:"image/png",buffer:pngHeader},
-  {name:"header-only.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4\n")}
+  {name:"header-only.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4\n")},
+  {name:"corrupt-pixels.png",mimeType:"image/png",buffer:brokenPng},
+  {name:"invalid-xref.pdf",mimeType:"application/pdf",buffer:badXref}
 ]) {
   test("S2 malformed "+malformed.name+" is rejected without storage",async ({orbit,account}) => {
     const p=project(orbit.db), t=ticket(orbit.db,p.id,userId(orbit.db,emails.developer));
@@ -54,7 +61,6 @@ for (const malformed of [
     const response=await dev.send("POST",path+"/attachments",{multipart:{file:malformed}});
     const detail=await (await dev.send("GET",path)).json();
     expect(response.status()).toBeLessThan(500);
-    test.fail(true,"S2: prefix-only files are currently stored");
     expect({rejected:[400,415,422].includes(response.status()),attachments:detail.attachments}).toEqual({rejected:true,attachments:[]});
   });
 }
@@ -66,11 +72,11 @@ test("T2 production cookie flags and browser-session lifecycle",async () => {
     try {
       const {client}=session;
       expect((await session.send("GET","/auth/me")).status()).toBe(401);
-      const csrf=await session.send("GET","/auth/csrf");
       const signup=await session.send("POST","/auth/register",{data:{name:"Production check",email:"production@audit.test",password:demoPassword}});
       expect(signup.status()).toBe(201);
-      for (const response of [csrf,signup]){
-        const cookie=response.headers()["set-cookie"];
+      const cookies=signup.headersArray().filter(header=>header.name.toLowerCase()==="set-cookie");
+      for (const name of ["orbit_csrf","orbit_session"]){
+        const cookie=cookies.find(header=>header.value.startsWith(name+"="))?.value;
         expect(cookie).toMatch(/;\s*Secure(?:;|$)/i);
         expect(cookie).toMatch(/;\s*HttpOnly(?:;|$)/i);
         expect(cookie).toMatch(/;\s*SameSite=Strict(?:;|$)/i);
@@ -97,7 +103,7 @@ test("S1 demo admin cannot sign in to a fresh production-mode database",async ()
       const login=await session.send("POST","/auth/login",{data:{email:emails.admin,password:demoPassword}});
       const user=server.db.prepare("SELECT role FROM User WHERE email=?").get(emails.admin);
       expect(login.status()).toBeLessThan(500);
-      test.fail(true,"S1: production seed currently provisions the demo admin");
+      expect(server.seedStatus).toBe(1);
       expect({status:login.status(),user:user??null}).toEqual({status:401,user:null});
     } finally { await session.client.dispose(); }
   } finally { await server.close(); }
@@ -132,14 +138,13 @@ test("S7 an upload does not persist after project membership is revoked mid-requ
         const earlyGuard=()=>server.trace().slice(start).some(sql=>/\bTicket\b/.test(sql)&&/\bMember\b/.test(sql));
         // If authorization is deferred until after parsing, there is no early ticket query.
         for(let attempt=0;attempt<60&&!earlyGuard();attempt++) await delay(25);
-        const removal=await admin.send("PATCH",p.path,{data:{memberIds:[admin.userId]}});
+        const removal=await admin.send("PATCH",p.path,{data:{memberChanges:{remove:[id]}}});
         expect(removal.status()).toBe(200);
         expect((await dev.send("GET","/tickets/"+t.id)).status()).toBe(404);
         req.end(Buffer.concat([png.subarray(8),suffix]));
         const status=await response;
         const count=server.db.prepare("SELECT count(*) AS n FROM Attachment WHERE ticketId=?").get(t.id);
         expect(status).toBeLessThan(500);
-        test.fail(true,"S7: authorization before reading the body is not rechecked");
         expect({denied:[403,404,409].includes(status),count}).toEqual({denied:true,count:{n:0}});
       } finally { req.destroy(); await response.catch(()=>undefined); }
     } finally { await dev.client.dispose(); await admin.client.dispose(); }
@@ -169,5 +174,20 @@ test("P1 repeated notification reads do not issue queries per due ticket",async 
       test.fail(true,"P1: repeated GET incurs per-ticket work");
       expect(repeated.count).toBeLessThanOrEqual(baseline.count+5);
     } finally { await session.client.dispose(); }
+  } finally { await server.close(); }
+});
+
+test("S1 production administrator bootstrap uses environment credentials and refuses a second admin",async () => {
+  const server=await startOrbit({production:true,seed:false});
+  try {
+    expect(server.runAdminBootstrap({ORBIT_ADMIN_EMAIL:"",ORBIT_ADMIN_PASSWORD:""}).status).toBe(1);
+    const credentials={ORBIT_ADMIN_EMAIL:"bootstrap@audit.test",ORBIT_ADMIN_PASSWORD:demoPassword};
+    const result=server.runAdminBootstrap(credentials);
+    expect(result.status,result.stderr).toBe(0);
+    expect(result.stdout).not.toContain(demoPassword);
+    expect(server.runAdminBootstrap({...credentials,ORBIT_ADMIN_EMAIL:"second@audit.test"}).status).toBe(1);
+    const session=await openSession(server.baseURL,credentials.ORBIT_ADMIN_EMAIL);
+    try { expect(await (await session.send("GET","/auth/me")).json()).toMatchObject({role:"Admin"}); }
+    finally { await session.client.dispose(); }
   } finally { await server.close(); }
 });

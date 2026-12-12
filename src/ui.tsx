@@ -17,7 +17,7 @@ export function PriorityIcon({priority}:{priority:string}) {
   const Icon=priorityIcons[priority as keyof typeof priorityIcons]??Equal;
   return <span className={"priority priority-"+priority.toLowerCase()} title={priority}><Icon size={16} aria-label={priority}/></span>;
 }
-export function Avatar({user,size=25}:{user:User|null;size?:number}) {
+export function Avatar({user,size=25}:{user:Pick<User,"id"|"name">|null;size?:number}) {
   const initials=user?.name.split(/\s+/).slice(0,2).map(part=>part[0]).join("")??"–";
   return <span className={"avatar avatar-"+((user?.id??0)%6)} style={{width:size,height:size}} title={user?.name??"Unassigned"} aria-label={user?.name??"Unassigned"}>{initials}</span>;
 }

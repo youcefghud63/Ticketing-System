@@ -3,6 +3,8 @@ dist/
 .node-runtime/
 node-runtime.zip
 .env
+.env.*
+!.env.example
 prisma/*.db*
 test-results/
 playwright-report/

@@ -1,11 +1,11 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./support/test";
+import { demoPassword, expect, test } from "./support/test";
 import { makePdf } from "./support/data";
 
 async function login(page:Page,email="alex@orbit.test"){
   await page.goto("/");
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill("OrbitDemo123!");
+  await page.getByLabel("Password").fill(demoPassword);
   await page.getByRole("button",{name:"Sign in",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Website Redesign"})).toBeVisible();
 }
@@ -45,7 +45,7 @@ test("reporter registration starts without project access and CSRF protects writ
   await page.getByRole("button",{name:"New to Orbit? Create an account"}).click();
   await page.getByLabel("Name",{exact:true}).fill("E2E Reporter");
   await page.getByLabel("Email").fill("reporter-"+Date.now()+"@orbit.test");
-  await page.getByLabel("Password").fill("OrbitDemo123!");
+  await page.getByLabel("Password").fill(demoPassword);
   await page.getByRole("button",{name:"Create account",exact:true}).click();
   await expect(page.getByRole("heading",{name:"My Work"})).toBeVisible();
   expect((await page.request.get("/api/projects")).status()).toBe(200);
@@ -68,8 +68,12 @@ test("board supports keyboard moves and stays navigable on mobile in dark mode",
   const target=page.getByRole("region",{name:statuses[index+direction]+" column"});
   await page.keyboard.press("Space");
   await expect(move).toHaveAttribute("aria-pressed","true");
-  await page.keyboard.press(direction===1?"ArrowRight":"ArrowLeft");
-  await expect(target).toHaveClass(/drop-target/);
+  // The keyboard sensor attaches its key listener asynchronously after pickup.
+  await expect.poll(async()=>{
+    if((await target.getAttribute("class"))?.includes("drop-target")) return true;
+    await page.keyboard.press(direction===1?"ArrowRight":"ArrowLeft");
+    return false;
+  },{intervals:[100,250]}).toBe(true);
   await page.keyboard.press("Space");
   await expect(target.getByRole("button",{name:"Move WEB-2",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"User menu"}).click();

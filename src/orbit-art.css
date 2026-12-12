@@ -1,0 +1,137 @@
+.brand-mark {
+  --arc-front: #d2c6ff;
+  --arc-middle: #a694ff;
+  --arc-tip: #8269ff;
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  transform: rotate(-24deg);
+  transition: transform 280ms var(--motion-ease);
+}
+
+.auth .brand-mark {
+  --arc-front: #a694ff;
+  --arc-middle: #8269ff;
+  --arc-tip: #5941ad;
+}
+
+.brand:hover .brand-mark {
+  transform: rotate(-17deg) translateY(-1px);
+}
+
+.brand-arc {
+  position: absolute;
+  inset: 3px 6px 5px 3px;
+  transform: scaleY(.86);
+}
+
+.brand-arc + .brand-arc {
+  inset: 5px 3px 3px 6px;
+  transform: rotate(180deg) scaleY(.86);
+  --arc-front: #a694ff;
+  --arc-middle: #8269ff;
+  --arc-tip: #6946d7;
+}
+
+.brand-arc::before, .brand-arc::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  mask-image: radial-gradient(closest-side, transparent 53%, black 55%);
+}
+
+.brand-arc::before {
+  transform: translate(0, 3px);
+  background: conic-gradient(from -76deg, #4736a3 0deg 151deg, transparent 152deg);
+}
+
+.brand-arc + .brand-arc::before {
+  transform: translate(0, -3px);
+  background: conic-gradient(from -76deg, #5941ad 0deg 151deg, transparent 152deg);
+}
+
+.brand-arc::after {
+  background: conic-gradient(from -76deg,
+    var(--arc-tip) 0deg,
+    var(--arc-front) 49deg,
+    var(--arc-middle) 114deg,
+    var(--arc-tip) 151deg,
+    transparent 152deg);
+}
+
+.project-orbit {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: .85;
+  mask-image: linear-gradient(90deg, transparent 41%, #000 69%);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--accent) 35%, transparent) 1px, transparent 1.5px);
+  background-size: 16px 16px;
+}
+
+.project-orbit span {
+  position: absolute;
+  top: 50%;
+  right: 11%;
+  width: 360px;
+  height: 80px;
+  margin-top: -40px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  border-radius: 50%;
+  transform: rotate(-15deg);
+  animation: orbit-drift 1.2s ease-out 1;
+}
+.project-orbit span:nth-child(2) { height: 110px; margin-top: -55px; animation-delay: 60ms }
+.project-orbit span:nth-child(3) { height: 146px; margin-top: -73px; animation-delay: 100ms }
+.project-orbit span:first-child::after, .project-orbit span:nth-child(3)::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--orbit-cyan);
+  left: 11%;
+  top: 16%;
+  box-shadow: 0 0 10px 2px var(--orbit-cyan);
+}
+.project-orbit span:nth-child(3)::after {
+  left: auto;
+  right: 6%;
+  top: 73%;
+  width: 5px;
+  height: 5px;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+}
+.project-orbit i {
+  position: absolute;
+  right: 19%;
+  top: 50%;
+  width: 90px;
+  height: 90px;
+  margin-top: -45px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, #b7ecfa, #a497f2 35%, #6960bd 68%, #7567c73b);
+  box-shadow: 0 0 25px #8976e94d, inset 0 0 16px #e7e5ff68;
+  opacity: .74;
+  animation: orbit-float 1.2s ease-out 1;
+}
+
+@keyframes orbit-drift {
+  0%, 100% { transform: rotate(-15deg) }
+  50% { transform: rotate(-8deg) translateY(3px) }
+}
+@keyframes orbit-float {
+  0%, 100% { transform: translateY(0) }
+  50% { transform: translateY(-8px) }
+}
+
+@media (max-width: 720px) {
+  .project-orbit { opacity: .4; mask-image: linear-gradient(90deg, transparent 60%, #000) }
+  .project-orbit i { width: 65px; height: 65px; margin-top: -32px }
+}
