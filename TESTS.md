@@ -39,6 +39,7 @@ Every regression runs. Open cases use an expected-failure annotation. Playwright
 | S4 | `e2e/session-security.spec.ts` | Fixed. CSRF rotates with authentication and matching credentials from another session are denied. |
 | S6 | `e2e/access-security.spec.ts` | Fixed. Picker records include only ID and name. Email and role remain in the admin directory. |
 | S8 | `e2e/access-security.spec.ts` | Fixed. Removing membership blocks saved-view deletion and leaves hidden notifications unchanged on single and bulk read marking. |
+| S3 | `e2e/upload-limits.spec.ts` | Fixed. Project quota, per-account rate limits, and reusable upload slots are covered. |
 | P1 | `e2e/security.spec.ts` | A repeated notification read prepares 58 SQL statements after five due tickets are added. The budget in this fixture is 33. |
 
 ## Mutation evidence
@@ -53,4 +54,4 @@ Five samples were rerun in a disposable copy. Each temporary mutation caused the
 | T4 CSV escaping | Remove formula-prefix handling | The exported cell no longer contained the expected protective apostrophe. |
 | T4 project metrics | Remove project scope from the metrics query | The response returned more than the two expected project rows. |
 
-Local verification completed with 3 passing Vitest tests and 102 Playwright cases. The Playwright result contained 97 ordinary passes and 5 expected failures, with zero unexpected failures or skips.
+Local verification completed with 3 passing Vitest tests and 105 Playwright cases. The Playwright result contained 100 ordinary passes and 5 expected failures, with zero unexpected failures or skips.

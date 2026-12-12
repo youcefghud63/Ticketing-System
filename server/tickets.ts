@@ -1,8 +1,8 @@
 import type { Request, Router } from "express";
 import { mentionedEmails } from "../shared/mentions";
 import type { Prisma } from "../generated/prisma/client";
-import multer from "multer";
 import { attachmentMime } from "./attachment-validation";
+import { attachmentQuota, receiveUpload, reserveUpload, uploadRateLimit } from "./upload-limits";
 import { z } from "zod";
 import { filterInput, id, ticketInput, ticketPatch, type Filters } from "../shared/model";
 import { activity, check, db, editors, notify, param, person, projectAccess, scope, takePage, ticketAccess, ticketRelations, type Tx } from "./core";
@@ -11,7 +11,6 @@ const patchInput=ticketPatch;
 type Patch=z.infer<typeof patchInput>;
 const commentInput=z.object({body:z.string().trim().min(1).max(12000)});
 const linkKinds=z.enum(["blocks","blocked by","relates to"]);
-const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:10*1024*1024,files:1,fields:0}});
 const day=()=>new Date(new Date().toISOString().slice(0,10));
 export function filtersWhere(filters:Filters):Prisma.TicketWhereInput {
   const {labelId,due,...fields}=filters;
@@ -241,17 +240,26 @@ export function registerTickets(api:Router) {
     editors(req);
     await ticketAccess(req.actor,param(req.params.ticketId),true);
     next();
-  },upload.single("file"),async(req,res)=>{
-    const ticketId=param(req.params.ticketId), file=req.file;
-    check(file,400,"Choose a file to upload.");
-    const mime=await attachmentMime(file.buffer);
-    check(mime,415,"Upload a valid PNG, JPEG, or PDF file. Images must be 16 megapixels or smaller.");
-    await db.$transaction(async tx=>{
-      await ticketAccess(req.actor,ticketId,true,tx);
-      const attachment=await tx.attachment.create({data:{ticketId,name:file.originalname.slice(0,160),mime,data:new Uint8Array(file.buffer),size:file.size}});
-      await activity(tx,req.actor.id,"Uploaded attachment",{name:attachment.name},ticketId);
-    });
-    res.sendStatus(204);
+  },uploadRateLimit,async(req,res)=>{
+    const release=reserveUpload(req.actor.id);
+    try {
+      await receiveUpload(req,res);
+      const ticketId=param(req.params.ticketId),file=req.file;
+      check(file,400,"Choose a file to upload.");
+      const mime=await attachmentMime(file.buffer);
+      check(mime,415,"Upload a valid PNG, JPEG, or PDF file. Images must be 16 megapixels or smaller.");
+      if(res.destroyed)return;
+      await db.$transaction(async tx=>{
+        const ticket=await ticketAccess(req.actor,ticketId,true,tx);
+        const usage=await tx.attachment.aggregate({_sum:{size:true},where:{ticket:{projectId:ticket.projectId}}});
+        check((usage._sum.size??0)+file.size<=attachmentQuota,413,"This project has reached its attachment storage limit.");
+        const attachment=await tx.attachment.create({data:{ticketId,name:file.originalname.slice(0,160),mime,data:new Uint8Array(file.buffer),size:file.size}});
+        await activity(tx,req.actor.id,"Uploaded attachment",{name:attachment.name},ticketId);
+      });
+      res.sendStatus(204);
+    } finally {
+      release();
+    }
   });
   api.get("/attachments/:attachmentId",async(req,res)=>{
     const file=await db.attachment.findFirst({where:{id:param(req.params.attachmentId),ticket:{project:scope(req.actor)}}});
