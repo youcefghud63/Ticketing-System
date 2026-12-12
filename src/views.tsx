@@ -58,7 +58,7 @@ export function Preferences({theme,setTheme}:{theme:string;setTheme:(theme:strin
   return <main className="page"><header className="page-heading"><h1>Settings</h1><p>Manage your Orbit preferences.</p></header><section className="panel settings-panel"><h2>Appearance</h2><label>Color theme<select value={theme} onChange={e=>setTheme(e.target.value)}><option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option></select></label></section><section className="panel settings-panel"><h2>In-app notifications</h2>{query.isPending?<Loading/>:query.error?<ErrorText error={query.error}/>:noticeTypes.map(kind=><label className="toggle-label" key={kind}>{names[kind]}<input type="checkbox" checked={query.data?.[kind]!==false} onChange={e=>void action("/preferences","PATCH",{[kind]:e.target.checked},"Preferences updated")}/></label>)}</section></main>;
 }
 export function ProjectSettings({project,user,onSaved}:{project?:Project;user:User;onSaved?:()=>void}){
-  const people=useApi<User[]>("/people"),action=useAction(),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+  const people=useApi<Pick<User,"id"|"name">[]>("/people"),action=useAction(),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const [membershipDraft,setMembershipDraft]=useState<Record<number,boolean>>({});
   const existing=new Set(project?.members.map(member=>member.user.id));
   const picker=new Map(people.data?.map(person=>[person.id,person]));

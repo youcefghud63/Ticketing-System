@@ -37,6 +37,7 @@ Every regression runs. Open cases use an expected-failure annotation. Playwright
 | C1 | `e2e/proxy-rate-limit.spec.ts` | Fixed. Exhausting one client bucket through a trusted proxy leaves the other client unaffected. Default trust ignores forwarding headers. |
 | S5 | `e2e/session-security.spec.ts` | Fixed. A captured token fails after logout or a role change. Account removal deletes its sessions. |
 | S4 | `e2e/session-security.spec.ts` | Fixed. CSRF rotates with authentication and matching credentials from another session are denied. |
+| S6 | `e2e/access-security.spec.ts` | Fixed. Picker records include only ID and name. Email and role remain in the admin directory. |
 | P1 | `e2e/security.spec.ts` | A repeated notification read prepares 58 SQL statements after five due tickets are added. The budget in this fixture is 33. |
 
 ## Mutation evidence
@@ -51,4 +52,4 @@ Five samples were rerun in a disposable copy. Each temporary mutation caused the
 | T4 CSV escaping | Remove formula-prefix handling | The exported cell no longer contained the expected protective apostrophe. |
 | T4 project metrics | Remove project scope from the metrics query | The response returned more than the two expected project rows. |
 
-Local verification completed with 3 passing Vitest tests and 100 Playwright cases. The Playwright result contained 95 ordinary passes and 5 expected failures, with zero unexpected failures or skips.
+Local verification completed with 3 passing Vitest tests and 101 Playwright cases. The Playwright result contained 96 ordinary passes and 5 expected failures, with zero unexpected failures or skips.

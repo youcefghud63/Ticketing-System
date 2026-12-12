@@ -8,7 +8,7 @@ export function registerProjects(api:Router) {
   api.get("/projects",async(req,res)=>res.json(await db.project.findMany({where:scope(req.actor),orderBy:[{archived:"asc"},{name:"asc"}],include:directory})));
   api.get("/people",async(req,res)=>{
     managers(req);
-    res.json(await db.user.findMany({select:person,orderBy:{name:"asc"},take:1000}));
+    res.json(await db.user.findMany({select:{id:true,name:true},orderBy:{name:"asc"},take:1000}));
   });
   api.post("/projects",async(req,res)=>{
     managers(req);
