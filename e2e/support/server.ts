@@ -21,7 +21,7 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-export async function startOrbit(options: { production?: boolean; seed?: boolean; trace?: boolean; now?: string } = {}) {
+export async function startOrbit(options: { production?: boolean; seed?: boolean; trace?: boolean; now?: string; trustedProxies?: string } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "orbit-e2e-"));
   const filename = join(folder, "orbit.db");
   const traceLog = join(folder, "sql.log");
@@ -44,7 +44,7 @@ export async function startOrbit(options: { production?: boolean; seed?: boolean
     const port = await freePort();
     const baseURL = "http://127.0.0.1:" + port;
     const env = { ...process.env, PORT: String(port), NODE_ENV: options.production ? "production" : "test",
-      ORBIT_DEMO_PASSWORD: demoPassword, JWT_SECRET: randomBytes(48).toString("hex"), ORBIT_DATABASE_URL: "file:" + filename.replaceAll("\\", "/"),
+      ORBIT_TRUSTED_PROXIES: options.trustedProxies ?? "", ORBIT_DEMO_PASSWORD: demoPassword, JWT_SECRET: randomBytes(48).toString("hex"), ORBIT_DATABASE_URL: "file:" + filename.replaceAll("\\", "/"),
       ORBIT_TEST_SQL_LOG: options.trace ? traceLog : "", ORBIT_TEST_NOW: options.now ?? "" };
     const args = ["--import", "tsx"];
     if (options.trace || options.now) args.push("--require", resolve("e2e/support/instrument.cjs"));

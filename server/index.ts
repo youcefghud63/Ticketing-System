@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
+import { isIP } from "node:net";
 import { resolve } from "node:path";
 import { Prisma } from "../generated/prisma/client";
 import { z } from "zod";
@@ -17,6 +18,15 @@ import { registerWorkspace } from "./workspace";
 
 const app = express();
 const api = express.Router();
+const trustedProxies=(process.env.ORBIT_TRUSTED_PROXIES??"").split(",").map(value=>value.trim()).filter(Boolean);
+for (const proxy of trustedProxies) {
+  const [address,prefix,...rest]=proxy.split("/");
+  const version=isIP(address);
+  const maxPrefix=version===4?32:128;
+  if (!version || rest.length || (prefix!==undefined && (!/^\d+$/.test(prefix) || Number(prefix)<1 || Number(prefix)>maxPrefix)))
+    throw new Error("ORBIT_TRUSTED_PROXIES must contain explicit proxy IP addresses or bounded CIDRs.");
+}
+if (trustedProxies.length) app.set("trust proxy",trustedProxies);
 const production = process.env.NODE_ENV==="production";
 const secret = process.env.JWT_SECRET ?? randomBytes(48).toString("hex");
 if (production && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length<32)) throw new Error("Set JWT_SECRET to at least 32 characters.");
