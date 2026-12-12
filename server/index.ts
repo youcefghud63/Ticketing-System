@@ -11,7 +11,7 @@ import { resolve } from "node:path";
 import { Prisma } from "../generated/prisma/client";
 import { z } from "zod";
 import { credentials, name } from "../shared/model";
-import { db, person, HttpError, check } from "./core";
+import { db, person, HttpError, check, type Tx } from "./core";
 import { registerProjects } from "./projects";
 import { registerTickets } from "./tickets";
 import { registerWorkspace } from "./workspace";
@@ -49,11 +49,35 @@ api.use((req,res,next)=>{
   next();
 });
 const authLimit = rateLimit({windowMs:15*60_000,limit:20,standardHeaders:"draft-8",legacyHeaders:false,message:{error:"Too many sign-in attempts. Try again later."}});
-const session = (id:number) => jwt.sign({sub:String(id)},secret,{algorithm:"HS256",expiresIn:"12h"});
+const sessionLifetime = 43_200_000;
+
+function sessionReference(token: unknown) {
+  if (typeof token !== "string") return null;
+  try {
+    const payload = jwt.verify(token,secret,{algorithms:["HS256"]});
+    if (typeof payload === "string" || typeof payload.jti !== "string") return null;
+    const userId=Number(payload.sub);
+    return Number.isSafeInteger(userId) && userId>0 ? {id:payload.jti,userId} : null;
+  } catch {
+    return null;
+  }
+}
+
+async function issueSession(tx:Tx,userId:number) {
+  const id=randomBytes(32).toString("hex");
+  const now=new Date();
+  await tx.session.deleteMany({where:{userId,expiresAt:{lte:now}}});
+  await tx.session.create({data:{id,userId,expiresAt:new Date(+now+sessionLifetime)}});
+  return jwt.sign({sub:String(userId)},secret,{algorithm:"HS256",jwtid:id,expiresIn:"12h"});
+}
 api.post("/auth/register",authLimit,async(req,res)=>{
   const input = credentials.extend({name}).parse(req.body);
-  const user = await db.user.create({data:{email:input.email,name:input.name,preferences:{},password:await bcrypt.hash(input.password,12)},select:person});
-  res.cookie("orbit_session",session(user.id),{...cookie,maxAge:43_200_000}).status(201).json(user);
+  const password=await bcrypt.hash(input.password,12);
+  const {user,token}=await db.$transaction(async tx=>{
+    const user=await tx.user.create({data:{email:input.email,name:input.name,preferences:{},password},select:person});
+    return {user,token:await issueSession(tx,user.id)};
+  });
+  res.cookie("orbit_session",token,{...cookie,maxAge:sessionLifetime}).status(201).json(user);
 });
 const dummyHash = bcrypt.hash("unused-dummy-password",12);
 api.post("/auth/login",authLimit,async(req,res)=>{
@@ -62,19 +86,20 @@ api.post("/auth/login",authLimit,async(req,res)=>{
   const valid = await bcrypt.compare(input.password,user?.password ?? await dummyHash);
   check(user && valid,401,"Email or password is incorrect.");
   const {password:_,...safe} = user;
-  res.cookie("orbit_session",session(safe.id),{...cookie,maxAge:43_200_000}).json(safe);
+  const token=await db.$transaction(tx=>issueSession(tx,safe.id));
+  res.cookie("orbit_session",token,{...cookie,maxAge:sessionLifetime}).json(safe);
 });
-api.post("/auth/logout",(_req,res)=>res.clearCookie("orbit_session",cookie).sendStatus(204));
+api.post("/auth/logout",async(req,res)=>{
+  const reference=sessionReference(req.cookies.orbit_session);
+  if(reference)await db.session.deleteMany({where:reference});
+  res.clearCookie("orbit_session",cookie).sendStatus(204);
+});
 api.use(async(req,_res,next)=>{
-  let subject: string | undefined;
-  try {
-    const session = jwt.verify(req.cookies.orbit_session ?? "",secret,{algorithms:["HS256"]});
-    if (typeof session!=="string") subject=session.sub;
-  } catch { /* Invalid and expired sessions are unauthenticated. */ }
-  check(subject,401,"Sign in to continue.");
-  const actor = await db.user.findUnique({where:{id:Number(subject)},select:person});
-  check(actor,401,"Sign in to continue.");
-  req.actor=actor;
+  const reference=sessionReference(req.cookies.orbit_session);
+  check(reference,401,"Sign in to continue.");
+  const session=await db.session.findFirst({where:{...reference,expiresAt:{gt:new Date()}},select:{user:{select:person}}});
+  check(session,401,"Sign in to continue.");
+  req.actor=session.user;
   next();
 });
 api.get("/auth/me",(req,res)=>res.json(req.actor));

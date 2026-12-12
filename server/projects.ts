@@ -96,6 +96,7 @@ export function registerProjects(api:Router) {
       const previous=await tx.user.findUnique({where:{id},select:person});
       check(previous,404,"User not found.");
       const user=await tx.user.update({where:{id},data:{role},select:person});
+      if(previous.role!==role) await tx.session.deleteMany({where:{userId:id}});
       await activity(tx,req.actor.id,"Changed user role",{user:user.email,from:previous.role,to:role});
       return user;
     });
