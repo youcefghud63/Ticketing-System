@@ -20,7 +20,7 @@
 | S5 | `server/index.ts`, `server/projects.ts`, `prisma/migrations/0002_sessions/migration.sql` | Medium | **Fixed.** JWTs require an active session record. Logout revokes the current session, a role change revokes the user sessions, and account deletion cascades to sessions. | Captured-token replay, parallel sign-in, role reassignment, and account removal are covered. |
 | S6 | `server/projects.ts`, `src/views.tsx` | Medium | **Fixed.** The member picker receives only IDs and display names. The full account directory remains admin-only. | Verified picker payload fields and admin directory access. |
 | S7 | `server/core.ts`, `server/tickets.ts`, `server/projects.ts`, `server/workspace.ts` | Medium | **Fixed.** Project-scoped writes authorize inside their transaction. Independent resource reads include the project scope. Uploads recheck after multipart parsing inside the storage transaction. | Verified that an in-flight upload is denied after membership removal and no attachment is stored. |
-| S8 | `server/workspace.ts:44–46,85–88` | Low | **Reproduced for saved views, source for notification reads.** Both endpoints scope writes to the owner, but omit current project access. A removed member could delete their own stale saved view with 204. Notification marking also permits changes to the caller's own invisible rows. No other user's records were accessible in the tested cases. | Add the current project scope to these owner-filtered mutations, or explicitly define and document owner-only cleanup after removal. |
+| S8 | `server/workspace.ts` | Low | **Fixed.** Saved-view deletion and notification marking require ownership and current project access. | Verified that removing a member preserves their hidden rows and that accessible cleanup still succeeds. |
 | S9 | `server/index.ts:41–46,84` | Low | **Source.** Duplicate signup returns 409, while a new address returns 201. Login uses a generic failure message, but registration still distinguishes existing addresses. | Use an invite or verified-registration flow with the same outward response for existing and new addresses. |
 
 Upload reference: [OWASP file upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
@@ -110,7 +110,7 @@ Paths are relative to `/api`. Protected entries inherit JWT verification and cur
 | Method and path | Authorization and scope |
 | --- | --- |
 | `GET /auth/csrf`, `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | Public/CSRF/session split described above. Registration grants Reporter. Passwords are hash-checked with bcrypt and omitted from responses. `server/index.ts:28–70` |
-| `GET /projects`, `POST /projects`, `GET /people` | Listing scopes by member or admin. Creation requires manager/admin; validates member IDs. People is a manager/admin global directory; S6. `server/projects.ts:6–23` |
+| `GET /projects`, `POST /projects`, `GET /people` | Listing scopes by member or admin. Creation requires manager/admin; validates member IDs. People returns picker IDs and names for managers/admins (S6). `server/projects.ts:6–23` |
 | `PATCH /projects/:projectId` | Manager/admin and project scope. Archive policy exception covered in B11. `server/projects.ts:25–41` |
 | `POST /projects/:projectId/labels`, `PATCH /projects/:projectId/labels/:labelId`, `DELETE /projects/:projectId/labels/:labelId` | Manager/admin, writable project, and target label must be in that project for update/delete. `server/projects.ts:43–61` |
 | `GET /admin/users`, `PATCH /admin/users/:userId`, `GET /admin/audit` | Global administrator only. Self-role change is rejected. `server/projects.ts:63–84` |
@@ -122,9 +122,9 @@ Paths are relative to `/api`. Protected entries inherit JWT verification and cur
 | `POST /tickets/:ticketId/links`, `DELETE /tickets/:ticketId/links` | Editor and writable ticket. Creation requires a same-project target. Removal requires a stored edge touching the authorized ticket. `server/tickets.ts:200–224` |
 | `POST /tickets/:ticketId/attachments`, `GET /attachments/:attachmentId` | Upload requires editor and writable ticket before multipart parsing. Download scopes the attachment through its ticket project. See S2 and S3. `server/tickets.ts:226–246` |
 | `POST /projects/:projectId/sprints`, `PATCH /sprints/:sprintId` | Manager/admin and writable project through project or sprint relation. Allowed transitions and one active sprint are checked. `server/workspace.ts:9–30` |
-| `GET /projects/:projectId/views`, `POST /projects/:projectId/views`, `DELETE /views/:viewId` | List/save checks project membership and caller ownership; deletion checks only caller ownership. See S8. `server/workspace.ts:32–46` |
+| `GET /projects/:projectId/views`, `POST /projects/:projectId/views`, `DELETE /views/:viewId` | List/save checks project membership and caller ownership; deletion requires ownership and current project access (S8). `server/workspace.ts:32–46` |
 | `GET /search`, `GET /me/work`, `GET /projects/:projectId/metrics` | Search and My Work restrict project resources to visible projects; user search shares visible project membership outside admin. Metrics checks project access before selecting its tickets. `server/workspace.ts:48–75` |
-| `GET /notifications`, `POST /notifications/read`, `GET /preferences`, `PATCH /preferences` | Notifications list checks current actor and project scope. Read marking is owner-only; see S8. Preferences read/write only the caller's record. `server/workspace.ts:77–101` |
+| `GET /notifications`, `POST /notifications/read`, `GET /preferences`, `PATCH /preferences` | Notifications list checks current actor and project scope. Read marking checks ownership and current project access (S8). Preferences read/write only the caller's record. `server/workspace.ts:77–101` |
 
 ## UI and pagination verification
 

@@ -13,3 +13,4 @@
 - **S5 session schema.** SQLite migration 0002 adds Session with an expiring ID and a cascading User foreign key. Apply it with `node --import tsx server/init-db.ts` before restarting an existing installation. Existing JWTs without a session ID require sign-in. No endpoint or response shape changes.
 - **S4 CSRF API.** The CSRF endpoint retains its token JSON field. Registration, login and logout issue a replacement CSRF cookie and an X-CSRF-Token response header. The token is MAC-bound to the current session cookie. No schema change.
 - **S6 directory API.** GET /api/people returns only id and name. GET /api/admin/users retains email and role for administrators. No schema change.
+- **S8 scoped personal cleanup.** Saved-view deletion returns 404 after project access is lost. Read-marking keeps its 204 response for inaccessible IDs and skips hidden notices, including in bulk. Both operations still require ownership. No schema change.

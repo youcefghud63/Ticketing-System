@@ -46,7 +46,7 @@ export function registerWorkspace(api:Router) {
     }));
   });
   api.delete("/views/:viewId",async(req,res)=>{
-    check((await db.savedView.deleteMany({where:{id:param(req.params.viewId),userId:req.actor.id}})).count,404,"View not found.");
+    check((await db.savedView.deleteMany({where:{id:param(req.params.viewId),userId:req.actor.id,project:scope(req.actor)}})).count,404,"View not found.");
     res.sendStatus(204);
   });
   api.get("/search",async(req,res)=>{
@@ -88,7 +88,7 @@ export function registerWorkspace(api:Router) {
   });
   api.post("/notifications/read",async(req,res)=>{
     const noticeId=z.object({id:z.number().int().positive().optional()}).parse(req.body).id;
-    await db.notice.updateMany({where:{id:noticeId,userId:req.actor.id},data:{read:true}});
+    await db.notice.updateMany({where:{id:noticeId,userId:req.actor.id,ticket:{project:scope(req.actor)}},data:{read:true}});
     res.sendStatus(204);
   });
   api.get("/preferences",async(req,res)=>{
