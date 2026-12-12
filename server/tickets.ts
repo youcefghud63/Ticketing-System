@@ -2,6 +2,7 @@ import type { Request, Router } from "express";
 import { mentionedEmails } from "../shared/mentions";
 import type { Prisma } from "../generated/prisma/client";
 import multer from "multer";
+import { attachmentMime } from "./attachment-validation";
 import { z } from "zod";
 import { filterInput, id, ticketInput, ticketPatch, type Filters } from "../shared/model";
 import { activity, check, db, editors, notify, param, person, projectAccess, scope, takePage, ticketAccess, ticketRelations, type Tx } from "./core";
@@ -243,9 +244,8 @@ export function registerTickets(api:Router) {
   },upload.single("file"),async(req,res)=>{
     const ticketId=param(req.params.ticketId), file=req.file;
     check(file,400,"Choose a file to upload.");
-    const hex=file.buffer.subarray(0,12).toString("hex");
-    const mime=hex.startsWith("89504e470d0a1a0a")?"image/png":hex.startsWith("ffd8ff")?"image/jpeg":hex.startsWith("255044462d")?"application/pdf":null;
-    check(mime,415,"Upload a PNG, JPEG, or PDF file.");
+    const mime=await attachmentMime(file.buffer);
+    check(mime,415,"Upload a valid PNG, JPEG, or PDF file. Images must be 16 megapixels or smaller.");
     await db.$transaction(async tx=>{
       await ticketAccess(req.actor,ticketId,true,tx);
       const attachment=await tx.attachment.create({data:{ticketId,name:file.originalname.slice(0,160),mime,data:new Uint8Array(file.buffer),size:file.size}});

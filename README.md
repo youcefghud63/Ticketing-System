@@ -35,14 +35,14 @@ Open [http://localhost:5173](http://localhost:5173). The demo seed creates **3 p
 | Developer | `jordan@orbit.test` |
 | Reporter | `casey@orbit.test` |
 
-Sign in using the demo password you supplied to the seed. Start in **Website Redesign**, open any ticket, then try **Backlog**, **Sprints**, and **Dashboard**. Press **Ctrl/Cmd+K** or **/** to search and **?** for keyboard help. Use `@email@domain` to mention a project member. Attachments accept PNG, JPEG, and PDF up to 10 MB.
+Sign in using the demo password you supplied to the seed. Start in **Website Redesign**, open any ticket, then try **Backlog**, **Sprints**, and **Dashboard**. Press **Ctrl/Cmd+K** or **/** to search and **?** for keyboard help. Use `@email@domain` to mention a project member. Attachments accept valid PNG, JPEG, and unencrypted PDF files up to 10 MiB. Images also have a 16-megapixel limit.
 
 ## Technology stack
 
 | Layer | Tools |
 | --- | --- |
 | Frontend | React 19, TypeScript, React Router, TanStack Query, Tailwind CSS 4, custom CSS, dnd-kit, Recharts, Lucide, React Markdown |
-| API | Node.js, Express 5, REST, Zod, Multer |
+| API | Node.js, Express 5, REST, Zod, Multer, Sharp, pdf-lib |
 | Data | Prisma ORM 7, SQLite, Prisma’s better-sqlite3 adapter, Node.js `node:sqlite` for database initialization |
 | Authentication and security | Bcrypt via bcryptjs, JWT via jsonwebtoken, HTTP-only cookies, CSRF tokens, cookie-parser, Helmet, express-rate-limit, role and project membership checks |
 | Build and development | Vite, Vite React and Tailwind plugins, TypeScript compiler, tsx, npm, npm lockfile, concurrently |

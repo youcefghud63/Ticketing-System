@@ -1,5 +1,6 @@
 import { request as httpRequest } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
+import sharp from "sharp";
 import { test, expect, demoPassword, emails, openSession } from "./support/test";
 import { startOrbit } from "./support/server";
 import { makePdf, png, project, ticket, userId } from "./support/data";
@@ -10,15 +11,16 @@ const formats = [
 ];
 const pngHeader = png.subarray(0,8);
 
-test("T2 valid PNG and PDF round-trip as scoped downloads",async ({orbit,account}) => {
+test("T2 valid PNG, JPEG, and PDF round-trip as scoped downloads",async ({orbit,account}) => {
   const p=project(orbit.db);
   const t=ticket(orbit.db,p.id,userId(orbit.db,emails.developer));
   const dev=await account("developer");
-  for(const file of formats)
+  const valid=[...formats,{name:"valid.jpg",mimeType:"image/jpeg",buffer:await sharp(png).jpeg().toBuffer()}];
+  for(const file of valid)
     expect((await dev.send("POST","/tickets/"+t.id+"/attachments",{multipart:{file}})).status()).toBe(204);
   const detail=await (await dev.send("GET","/tickets/"+t.id)).json();
-  expect(detail.attachments).toHaveLength(2);
-  for(const file of formats){
+  expect(detail.attachments).toHaveLength(3);
+  for(const file of valid){
     const attachment=detail.attachments.find((item:{name:string})=>item.name===file.name);
     expect(attachment).toMatchObject({mime:file.mimeType,size:file.buffer.length});
     const download=await dev.send("GET","/attachments/"+attachment.id);
@@ -44,9 +46,14 @@ test("T2 upload checks contents, size, and the one-file limit",async ({orbit,acc
   expect(detail.attachments).toEqual([]);
 });
 
+const brokenPng=Buffer.from(png);
+brokenPng[brokenPng.indexOf(Buffer.from("IDAT"))+4]^=255;
+const badXref=Buffer.from(makePdf().toString("ascii").replace(/startxref\n\d+/,"startxref\n0"));
 for (const malformed of [
   {name:"header-only.png",mimeType:"image/png",buffer:pngHeader},
-  {name:"header-only.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4\n")}
+  {name:"header-only.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4\n")},
+  {name:"corrupt-pixels.png",mimeType:"image/png",buffer:brokenPng},
+  {name:"invalid-xref.pdf",mimeType:"application/pdf",buffer:badXref}
 ]) {
   test("S2 malformed "+malformed.name+" is rejected without storage",async ({orbit,account}) => {
     const p=project(orbit.db), t=ticket(orbit.db,p.id,userId(orbit.db,emails.developer));
@@ -54,7 +61,6 @@ for (const malformed of [
     const response=await dev.send("POST",path+"/attachments",{multipart:{file:malformed}});
     const detail=await (await dev.send("GET",path)).json();
     expect(response.status()).toBeLessThan(500);
-    test.fail(true,"S2: prefix-only files are currently stored");
     expect({rejected:[400,415,422].includes(response.status()),attachments:detail.attachments}).toEqual({rejected:true,attachments:[]});
   });
 }
