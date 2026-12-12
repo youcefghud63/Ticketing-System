@@ -38,3 +38,19 @@ export async function attachmentMime(bytes:Buffer) {
     return null;
   }
 }
+
+export function attachmentName(original:string, mime:string) {
+  const extension=mime==="application/pdf"?"pdf":mime==="image/png"?"png":mime==="image/jpeg"?"jpg":"bin";
+  const basename=original.normalize("NFKC").split(/[\\/]/).pop()??"";
+  const stem=basename.replace(/\.[^.]*$/u,"")
+    .replace(/[^\p{L}\p{N} ._-]/gu,"_")
+    .replace(/^[ .]+|[ .]+$/gu,"");
+  let safe="";
+  for(const char of stem){
+    if(Buffer.byteLength(safe+char)>150)break;
+    safe+=char;
+  }
+  safe=safe.replace(/[ .]+$/u,"");
+  const reserved=/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+  return (safe&&!reserved.test(safe)?safe:"attachment")+"."+extension;
+}
