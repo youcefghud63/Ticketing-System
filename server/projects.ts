@@ -31,6 +31,7 @@ export function registerProjects(api:Router) {
     check(!remove.includes(req.actor.id),400,"You cannot remove yourself from this project.");
     const result=await db.$transaction(async tx=>{
       const previous=await projectAccess(req.actor,id,false,tx);
+      check(!previous.archived||(fields.archived===false&&Object.keys(req.body).length===1),409,"Restore this project before editing it.");
       if(add.length) {
         check(await tx.user.count({where:{id:{in:add}}})===add.length,400,"Select existing project members.");
         const current=await tx.member.findMany({where:{projectId:id,userId:{in:add}},select:{userId:true}});
@@ -98,7 +99,8 @@ export function registerProjects(api:Router) {
   api.get("/admin/users",async(req,res)=>{
     admins(req);
     const page=takePage(req.query.page);
-    res.json(await db.user.findMany({select:person,orderBy:{name:"asc"},skip:50*(page-1),take:50}));
+    const rows=await db.user.findMany({select:person,orderBy:[{name:"asc"},{id:"asc"}],skip:50*(page-1),take:51});
+    res.json(req.query.pageInfo==="1"?{items:rows.slice(0,50),hasMore:rows.length>50}:rows.slice(0,50));
   });
   api.patch("/admin/users/:userId",async(req,res)=>{
     admins(req);
@@ -117,6 +119,7 @@ export function registerProjects(api:Router) {
   api.get("/admin/audit",async(req,res)=>{
     admins(req);
     const page=takePage(req.query.page);
-    res.json(await db.activity.findMany({orderBy:{id:"desc"},include:{actor:{select:person}},skip:50*(page-1),take:50}));
+    const rows=await db.activity.findMany({orderBy:{id:"desc"},include:{actor:{select:person}},skip:50*(page-1),take:51});
+    res.json(req.query.pageInfo==="1"?{items:rows.slice(0,50),hasMore:rows.length>50}:rows.slice(0,50));
   });
 }

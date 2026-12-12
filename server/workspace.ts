@@ -1,3 +1,4 @@
+import { overdueWhere } from "../shared/due";
 import type { Router } from "express";
 import { mentionedEmails } from "../shared/mentions";
 import { z } from "zod";
@@ -67,7 +68,7 @@ export function registerWorkspace(api:Router) {
     const recent={orderBy:{updatedAt:"desc"} as const,include:ticketRelations,take:12};
     const [mine,overdue,updated,mentions]=await Promise.all([
       db.ticket.findMany({where:assigned,...recent}),
-      db.ticket.findMany({where:{...assigned,dueDate:{lt:new Date(new Date().toISOString().slice(0,10))}},...recent}),
+      db.ticket.findMany({where:{...assigned,...overdueWhere()},...recent}),
       db.ticket.findMany({where:base,...recent}),
       db.comment.findMany({where:{body:{contains:"@"+actor.email},authorId:{not:actor.id},ticket:{project:access}},include:{ticket:{include:ticketRelations}},take:250,orderBy:{updatedAt:"desc"}})
     ]);
@@ -77,7 +78,7 @@ export function registerWorkspace(api:Router) {
   api.get("/projects/:projectId/metrics",async(req,res)=>{
     const projectId=param(req.params.projectId);
     await projectAccess(req.actor,projectId);
-    const tickets=await db.ticket.findMany({where:{projectId,project:scope(req.actor)},select:{createdAt:true,resolvedAt:true,status:true,priority:true,assignee:{select:{name:true}}}});
+    const tickets=await db.ticket.findMany({where:{projectId,project:scope(req.actor)},select:{createdAt:true,resolvedAt:true,status:true,priority:true,assignee:{select:{id:true,name:true}}}});
     res.json(tickets);
   });
   api.get("/notifications",async(req,res)=>{

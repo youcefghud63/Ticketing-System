@@ -38,7 +38,6 @@ test("B1 switching to Backlog resets pagination and selection",async ({orbit,acc
   const backlog=page.getByRole("navigation").getByRole("link",{name:"Backlog",exact:true});
   await backlog.click();
   await expect(page).toHaveURL(new RegExp(p.path+"/backlog$"));
-  test.fail(true,"B1: route changes keep the previous view's page and selected IDs");
   await expect(page.getByRole("button",{name:"Only backlog ticket",exact:true})).toBeVisible({timeout:2500});
   await expect(page.getByText("1 selected")).toHaveCount(0);
 });
@@ -72,7 +71,6 @@ test("B2 deleting the applied view clears its filters in the browser",async ({or
   await page.getByRole("button",{name:"Delete selected view",exact:true}).click();
   await expect(views).toHaveValue("");
   await expect.poll(async()=>await (await dev.send("GET",p.path+"/views")).json()).toEqual([]);
-  test.fail(true,"B2: deleting the applied view leaves the old filters attached");
   await expect(page.getByRole("button",{name:"Low item",exact:true})).toBeVisible({timeout:2500});
 });
 
@@ -156,7 +154,7 @@ test("T4 metrics select the right project and dashboard computes resolution dura
   expect(metrics[0]).not.toHaveProperty("sprintId");
   expect(metrics[0]).not.toHaveProperty("estimate");
   expect(metrics).toEqual(expect.arrayContaining([
-    expect.objectContaining({status:"Done",priority:"High",createdAt:created,resolvedAt:resolved,assignee:{name:"Jordan Lee"}}),
+    expect.objectContaining({status:"Done",priority:"High",createdAt:created,resolvedAt:resolved,assignee:{id:dev.userId,name:"Jordan Lee"}}),
     expect.objectContaining({status:"To Do",priority:"Low",resolvedAt:null,assignee:null})
   ]));
   await visit(page,dev,p.path+"/dashboard");
@@ -211,7 +209,6 @@ test.describe("T4 calendar boundaries",()=>{
     expect(response.status()).toBe(200);
     const data=await response.json();
     expect(data.tickets.some((row:{id:number})=>row.id===open.id)).toBe(true);
-    test.fail(true,"B3: the project filter includes completed tickets");
     expect(data.tickets.map((row:{id:number})=>row.id)).toEqual([open.id]);
   });
 
@@ -231,7 +228,6 @@ test.describe("T4 calendar boundaries",()=>{
         const response=await dev.send("GET",p.path+"/tickets?due=overdue");
         expect(response.status()).toBe(200);
         const {tickets}=await response.json();
-        test.fail(true,"B3: the project filter and browser compare different calendar days");
         expect(tickets.some((item:{id:number})=>item.id===t.id)).toBe(badge);
       } finally { await dev.client.dispose(); }
     } finally { await server.close(); }

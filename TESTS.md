@@ -16,7 +16,7 @@ The Playwright worker fixture creates a fresh temporary SQLite database and star
 
 ## Coverage
 
-- **T1:** All 43 method/path entries in the updated route map, including anonymous and authenticated calls, a non-member, Reporter, Developer, Project Manager, and Admin. Additional cases cover project membership for managers, ownership of comments/views/notifications, cross-project IDs in paths and payloads, and archived project writes. Public auth routes are exercised separately so actor testing does not exhaust the login limit on the main test server.
+- **T1:** All 44 method/path entries in the updated route map, including anonymous and authenticated calls, a non-member, Reporter, Developer, Project Manager, and Admin. Additional cases cover project membership for managers, ownership of comments/views/notifications, cross-project IDs in paths and payloads, and archived project writes. Public auth routes are exercised separately so actor testing does not exhaust the login limit on the main test server.
 - **T2:** Valid PNG and PDF round trips, malformed/truncated files, spoofed MIME, oversized and multi-file uploads, and production cookie flags. The session test covers registration, failed access without a session, CSRF, logout, and signing in again.
 - **T3/T4:** 53-ticket pagination through API and Chromium, navigation with selection, saved-view deletion, member removal, notification pagination, completed and boundary-date overdue behavior, CSV escaping, and project-scoped metrics and dashboard totals.
 - **T5:** Temporary database files are scoped to a Playwright worker or dedicated scenario and cleaned up on teardown. No suite writes to the application database.
@@ -30,9 +30,9 @@ Every regression runs. Open cases use an expected-failure annotation. Playwright
 | Audit ID | Test | Verified current behavior |
 | --- | --- | --- |
 | B7 | `e2e/workflow-safety.spec.ts` | Fixed. A name-only save preserves the off-directory member and assignment. Explicit removals are covered separately. |
-| B1 | `e2e/workflow-safety.spec.ts` | Switching from List page 2 with a selection to a one-page Backlog does not show its ticket. The expected behavior also clears selection. |
-| B2 | `e2e/workflow-safety.spec.ts` | The deleted view is removed server-side and the selector resets. The old filter still hides the low-priority ticket. |
-| B3 | `e2e/workflow-safety.spec.ts`, two cases | The overdue filter includes a completed ticket. At a fixed UTC/Los Angeles day boundary, API inclusion disagrees with the browser's overdue indicator. |
+| B1 | `e2e/workflow-safety.spec.ts` | Fixed. Navigation resets page and selection. |
+| B2 | `e2e/workflow-safety.spec.ts` | Fixed. Deleting a saved view clears its filters. |
+| B3 | `e2e/workflow-safety.spec.ts` | Fixed. Overdue excludes Done and uses UTC on both sides. |
 | S1 | `e2e/security.spec.ts` | Fixed. Production rejects demo seeding. Environment-driven bootstrap creates one administrator. |
 | S2 | `e2e/security.spec.ts`, four malformed cases | Fixed. Prefix-only PNG/PDF, corrupt PNG image data, and invalid PDF references are rejected without storage. Filename normalization and explicit MIME mismatch are covered by `e2e/attachment-names.spec.ts`. |
 | S7 | `e2e/security.spec.ts` | Fixed. The upload is denied after membership revocation and leaves no stored attachment. |
@@ -43,7 +43,10 @@ Every regression runs. Open cases use an expected-failure annotation. Playwright
 | S8 | `e2e/access-security.spec.ts` | Fixed. Removing membership blocks saved-view deletion and leaves hidden notifications unchanged on single and bulk read marking. |
 | S3 | `e2e/upload-limits.spec.ts` | Fixed. Project quota, per-account rate limits, and reusable upload slots are covered. |
 | C5 | `e2e/repository-security.spec.ts` | Fixed. Git ignores local environment files and CI includes a redacted full-history scan. |
+| B4–B6, B8–B12 | `e2e/bug-regressions.spec.ts` | Project context, dashboard identity, ticket search pagination, pending controls, mobile focus, bounded motion, archive restoration and admin pagination. |
 | P1 | `e2e/security.spec.ts` | A repeated notification read prepares 58 SQL statements after five due tickets are added. The budget in this fixture is 33. |
+
+The bug regressions also exercise stale ticket revisions, optimistic drag rollback, access removal, expired sessions and title length boundaries.
 
 ## Mutation evidence
 
@@ -57,4 +60,4 @@ Five samples were rerun in a disposable copy. Each temporary mutation caused the
 | T4 CSV escaping | Remove formula-prefix handling | The exported cell no longer contained the expected protective apostrophe. |
 | T4 project metrics | Remove project scope from the metrics query | The response returned more than the two expected project rows. |
 
-Local verification completed with 3 passing Vitest tests and 116 Playwright cases. The Playwright result contained 111 ordinary passes and 5 expected failures, with zero unexpected failures or skips.
+Local verification completed with 3 passing Vitest tests and 131 Playwright cases. The Playwright result contained 130 ordinary passes and 1 expected failure, with zero unexpected failures or skips.

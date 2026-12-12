@@ -20,3 +20,9 @@
 - Sprint planning keeps current assignments, estimates and lifecycle controls. The historical burndown projection has been removed. The dashboard metrics API no longer projects sprint ID or estimate.
 - Notification pages return up to 30 items, the global unread count and a `hasMore` flag. The bell uses the flag for navigation.
 - Editors can remove an attachment with `DELETE /api/attachments/:attachmentId` in a writable project. Removal and the ticket activity entry commit together.
+
+- Overdue means an unfinished ticket whose due date precedes the current UTC calendar date.
+- Project archives permit a standalone `PATCH {"archived":false}` to restore. Project metadata and membership require restoration first. Members can manage personal saved views while they retain access.
+- Ticket editors send `expectedUpdatedAt` on single-ticket PATCH requests. A stale revision returns 409 before any mutation. Existing API clients that omit the precondition retain unconditional PATCH behavior.
+- The ticket candidate API accepts `q`, `exclude`, and an `after` ID on `GET /api/projects/:projectId/ticket-candidates`. It returns up to 50 items and a nullable continuation cursor. The dashboard metrics API includes the assignee ID.
+- Admin users and audit lists support `pageInfo=1` for an items array and a hasMore flag. The default array response remains available.

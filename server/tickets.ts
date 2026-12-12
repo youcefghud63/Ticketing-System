@@ -1,3 +1,4 @@
+import { overdueWhere, utcToday } from "../shared/due";
 import type { Request, Router } from "express";
 import { mentionedEmails } from "../shared/mentions";
 import type { Prisma } from "../generated/prisma/client";
@@ -11,11 +12,11 @@ const patchInput=ticketPatch;
 type Patch=z.infer<typeof patchInput>;
 const commentInput=z.object({body:z.string().trim().min(1).max(12000)});
 const linkKinds=z.enum(["blocks","blocked by","relates to"]);
-const day=()=>new Date(new Date().toISOString().slice(0,10));
+
 export function filtersWhere(filters:Filters):Prisma.TicketWhereInput {
   const {labelId,due,...fields}=filters;
-  const today=day(), week=new Date(+today+7*86_400_000);
-  return {...fields,...(labelId?{labels:{some:{id:labelId}}}:{}),...(due?{dueDate:due==="none"?null:due==="overdue"?{lt:today}:{gte:today,lte:week}}:{})};
+  const today=new Date(utcToday()), week=new Date(+today+7*86_400_000);
+  return {...fields,...(labelId?{labels:{some:{id:labelId}}}:{}),...(due==="overdue"?{AND:overdueWhere()}:due?{dueDate:due==="none"?null:{gte:today,lte:week}}:{})};
 }
 async function relations(tx:Tx,projectId:number,input:Patch,ticketId?:number) {
   if(input.assigneeId) check(await tx.member.findUnique({where:{projectId_userId:{projectId,userId:input.assigneeId}}}),400,"Choose a project member.");
@@ -46,7 +47,7 @@ async function updateTicket(tx:Tx,ticketId:number,projectId:number,input:Patch,a
   }
   const oldLabels=previous.labels.map(label=>label.id).sort((a,b)=>a-b);
   if(labels && JSON.stringify(oldLabels)!==JSON.stringify([...new Set(labels)].sort((a,b)=>a-b))) changes.labels=[oldLabels,labels];
-  const updated=await tx.ticket.update({where:{id:ticketId},data:{...fields,
+  const updated=await tx.ticket.update({where:{id:ticketId},data:{...fields,updatedAt:new Date(Math.max(Date.now(),previous.updatedAt.getTime()+1)),
     ...(labels?{labels:{set:[...new Set(labels)].map(id=>({id}))}}:{}),
     ...(changes.status?{resolvedAt:fields.status==="Done"?new Date():null}:{})
   },include:ticketRelations});
@@ -74,6 +75,17 @@ export function registerTickets(api:Router) {
     const where={projectId,project:scope(req.actor),...filtersWhere(filterInput.parse(queries))};
     const [tickets,total]=await db.$transaction([db.ticket.findMany({where,include:ticketRelations,orderBy:[{rank:"asc"},{id:"asc"}],skip:(page-1)*50,take:50}),db.ticket.count({where})]);
     res.json({tickets,total,page});
+  });
+  api.get("/projects/:projectId/ticket-candidates",async(req,res)=>{
+    const projectId=param(req.params.projectId);
+    await projectAccess(req.actor,projectId);
+    const {q,after,exclude}=z.object({q:z.string().trim().max(100).default(""),after:z.coerce.number().int().nonnegative().default(0),exclude:z.coerce.number().int().positive().optional()}).parse(req.query);
+    const ref=/^([a-z][a-z0-9]{1,7})-(\d{1,9})$/i.exec(q);
+    const rows=await db.ticket.findMany({where:{projectId,project:scope(req.actor),id:{gt:after,not:exclude},
+      ...(q?{OR:[{title:{contains:q}},...(ref?[{number:Number(ref[2]),project:{key:ref[1].toUpperCase()}}]:[])]}:{})},
+      orderBy:{id:"asc"},take:51,select:{id:true,number:true,title:true}});
+    const items=rows.slice(0,50);
+    res.json({items,nextCursor:rows.length>50?items[49].id:null});
   });
   api.get("/projects/:projectId/export",async(req,res)=>{
     const project=await projectAccess(req.actor,param(req.params.projectId));
@@ -119,7 +131,9 @@ export function registerTickets(api:Router) {
     const id=param(req.params.ticketId);
     res.json(await db.$transaction(async tx=>{
       const ticket=await ticketAccess(req.actor,id,true,tx);
-      return updateTicket(tx,ticket.id,ticket.projectId,patchInput.parse(req.body),req.actor.id);
+      const {expectedUpdatedAt,...changes}=ticketPatch.extend({expectedUpdatedAt:z.iso.datetime().optional()}).parse(req.body);
+      check(!expectedUpdatedAt||ticket.updatedAt.toISOString()===expectedUpdatedAt,409,"This ticket changed. Review the latest version before editing again.");
+      return updateTicket(tx,ticket.id,ticket.projectId,changes,req.actor.id);
     }));
   });
   api.post("/projects/:projectId/bulk",async(req,res)=>{

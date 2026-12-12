@@ -17,7 +17,16 @@ export function Dashboard({project}:{project:Project}){
   const finished=items.filter(item=>item.resolvedAt);
   const average=finished.length?finished.reduce((sum,item)=>sum+(+new Date(item.resolvedAt!)-+new Date(item.createdAt))/86400000,0)/finished.length:0;
   const group=(values:string[],key:(item:Metric)=>string)=>values.map(name=>({name,count:items.filter(item=>key(item)===name).length}));
-  const people=[...new Set(items.map(item=>item.assignee?.name??"Unassigned"))].sort();
+  const assignees=new Map<number,{name:string;count:number}>();
+  for(const {assignee} of items){
+    const id=assignee?.id??0, entry=assignees.get(id);
+    if(entry)entry.count++;else assignees.set(id,{name:assignee?.name??"Unassigned",count:1});
+  }
+  const nameCounts=new Map<string,number>();
+  for(const {name} of assignees.values())nameCounts.set(name,(nameCounts.get(name)??0)+1);
+  const people=[...assignees].map(([id,entry])=>({...entry,
+    name:nameCounts.get(entry.name)!>1?entry.name+" (#"+id+")":entry.name
+  })).sort((a,b)=>a.name.localeCompare(b.name));
   const trend=Array.from({length:14},(_,index)=>{
     const day=new Date(Date.now()-(13-index)*86400000).toISOString().slice(0,10);
     return {name:formatDate(day),Created:items.filter(item=>dateOnly(item.createdAt)===day).length,Resolved:items.filter(item=>dateOnly(item.resolvedAt)===day).length};
@@ -25,7 +34,7 @@ export function Dashboard({project}:{project:Project}){
   return <main className="page"><header className="page-heading"><h1>Project dashboard</h1><p>{project.name}</p></header>
     {query.isPending?<Loading/>:query.error?<ErrorText error={query.error}/>:!items.length?<Empty title="Create a ticket to see project metrics"><Link to={"/projects/"+project.id+"/board"}>Open board</Link></Empty>:<>
       <div className="stats"><section className="panel"><CircleDot size={18}/><div><small>Total tickets</small><strong>{items.length}</strong></div></section><section className="panel"><CheckCircle2 size={18}/><div><small>Resolved</small><strong>{finished.length}</strong></div></section><section className="panel"><Timer size={18}/><div><small>Average resolution time</small><strong>{finished.length?average.toFixed(1)+" days":"—"}</strong></div></section></div>
-      <div className="work-grid"><section className="panel chart"><h2>Tickets by status</h2><Suspense fallback={<Loading/>}><Bars data={group([...statuses],item=>item.status)}/></Suspense></section><section className="panel chart"><h2>Tickets by priority</h2><Suspense fallback={<Loading/>}><Bars data={group([...priorities],item=>item.priority)}/></Suspense></section><section className="panel chart"><h2>Tickets by assignee</h2><Suspense fallback={<Loading/>}><Bars data={group(people,item=>item.assignee?.name??"Unassigned")}/></Suspense></section><section className="panel chart"><h2>Created vs. resolved · Last 14 days</h2><Suspense fallback={<Loading/>}><Lines data={trend} keys={["Created","Resolved"]}/></Suspense></section></div>
+      <div className="work-grid"><section className="panel chart"><h2>Tickets by status</h2><Suspense fallback={<Loading/>}><Bars data={group([...statuses],item=>item.status)}/></Suspense></section><section className="panel chart"><h2>Tickets by priority</h2><Suspense fallback={<Loading/>}><Bars data={group([...priorities],item=>item.priority)}/></Suspense></section><section className="panel chart"><h2>Tickets by assignee</h2><Suspense fallback={<Loading/>}><Bars data={people}/></Suspense></section><section className="panel chart"><h2>Created vs. resolved · Last 14 days</h2><Suspense fallback={<Loading/>}><Lines data={trend} keys={["Created","Resolved"]}/></Suspense></section></div>
     </>}
   </main>;
 }
@@ -42,8 +51,9 @@ export function Sprints({project,user,sprint,select}:{project:Project;user:User;
 }
 export function Preferences({theme,setTheme}:{theme:string;setTheme:(theme:string)=>void}){
   const query=useApi<Record<string,boolean>>("/preferences"),action=useAction();
+  const [pending,setPending]=useState<string[]>([]);
   const names={assignment:"Ticket assignments",mention:"Mentions in comments",comment:"Comments on watched tickets",status:"Ticket status changes",due:"Upcoming due dates"};
-  return <main className="page"><header className="page-heading"><h1>Settings</h1><p>Manage your Orbit preferences.</p></header><section className="panel settings-panel"><h2>Appearance</h2><label>Color theme<select value={theme} onChange={e=>setTheme(e.target.value)}><option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option></select></label></section><section className="panel settings-panel"><h2>In-app notifications</h2>{query.isPending?<Loading/>:query.error?<ErrorText error={query.error}/>:noticeTypes.map(kind=><label className="toggle-label" key={kind}>{names[kind]}<input type="checkbox" checked={query.data?.[kind]!==false} onChange={e=>void action("/preferences","PATCH",{[kind]:e.target.checked},"Preferences updated")}/></label>)}</section></main>;
+  return <main className="page"><header className="page-heading"><h1>Settings</h1><p>Manage your Orbit preferences.</p></header><section className="panel settings-panel"><h2>Appearance</h2><label>Color theme<select value={theme} onChange={e=>setTheme(e.target.value)}><option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option></select></label></section><section className="panel settings-panel"><h2>In-app notifications</h2>{query.isPending?<Loading/>:query.error?<ErrorText error={query.error}/>:noticeTypes.map(kind=><label className="toggle-label" key={kind}>{names[kind]}<input type="checkbox" checked={query.data?.[kind]!==false} disabled={pending.includes(kind)} aria-busy={pending.includes(kind)} onChange={async e=>{setPending(keys=>[...keys,kind]);try{await action("/preferences","PATCH",{[kind]:e.target.checked},"Preferences updated")}finally{setPending(keys=>keys.filter(key=>key!==kind))}}}/></label>)}</section></main>;
 }
 export function ProjectSettings({project,user,onSaved}:{project?:Project;user:User;onSaved?:()=>void}){
   const people=useApi<Pick<User,"id"|"name">[]>("/people"),action=useAction(),[error,setError]=useState(""),[busy,setBusy]=useState(false);
@@ -70,7 +80,7 @@ export function ProjectSettings({project,user,onSaved}:{project?:Project;user:Us
   return <div className={project?"project-settings":"dialog-content"}>
     {project&&<header className="page-heading"><h1>Project settings</h1><p>{project.name}</p></header>}
     <form className={"form-stack "+(project?"panel settings-panel":"")} onSubmit={submit}>
-      <div className="fields"><label>Name<input name="name" required maxLength={80} defaultValue={project?.name}/></label><label>Short key<input name="key" required pattern="[A-Z][A-Z0-9]{1,7}" placeholder="WEB" maxLength={8} defaultValue={project?.key}/></label></div>
+      <fieldset disabled={project?.archived} className="form-stack"><div className="fields"><label>Name<input name="name" required maxLength={80} defaultValue={project?.name}/></label><label>Short key<input name="key" required pattern="[A-Z][A-Z0-9]{1,7}" placeholder="WEB" maxLength={8} defaultValue={project?.key}/></label></div>
       <label>Description<textarea name="description" rows={3} maxLength={4000} defaultValue={project?.description}/></label><label>Project color<input name="color" type="color" defaultValue={project?.color??"#7662de"}/></label>
       <fieldset><legend>Project members</legend>
         {people.error?<ErrorText error={people.error}/>:people.isPending?<Loading/>:null}
@@ -87,7 +97,7 @@ export function ProjectSettings({project,user,onSaved}:{project?:Project;user:Us
             }}/>
           <Avatar user={person}/>{person.name}</label>)}</div>
       </fieldset>
-      {error&&<ErrorText error={new Error(error)}/>}<div className="form-actions"><button className="button primary" disabled={busy||(!project&&!people.data)}>{project?"Save project":"Create project"}</button></div>
+      {error&&<ErrorText error={new Error(error)}/>}<div className="form-actions"><button className="button primary" disabled={busy||(!project&&!people.data)}>{project?"Save project":"Create project"}</button></div></fieldset>
     </form>
     {project&&<><section className="panel settings-panel"><h2>Labels</h2>{project.labels.map(label=><LabelForm key={label.id+label.name+label.color} project={project} label={label}/>)}{!project.archived&&<LabelForm project={project}/>}</section>
     <section className="panel settings-panel"><h2>{project.archived?"Restore project":"Archive project"}</h2><button className={"button "+(project.archived?"":"danger")} onClick={()=>{if(project.archived||window.confirm("Archive this project?"))void action("/projects/"+project.id,"PATCH",{archived:!project.archived},project.archived?"Project restored":"Project archived")}}>{project.archived?"Restore project":"Archive project"}</button></section></>}
@@ -103,14 +113,14 @@ function LabelForm({project,label}:{project:Project;label?:Label}){
 }
 export function Admin(){
   const [tab,setTab]=useState("Users"),[page,setPage]=useState(1),action=useAction(),me=useApi<User>("/auth/me");
-  const users=useApi<User[]>("/admin/users?page="+page,tab==="Users"),audit=useApi<Audit[]>("/admin/audit?page="+page,tab==="Audit log");
+  const users=useApi<{items:User[];hasMore:boolean}>("/admin/users?pageInfo=1&page="+page,tab==="Users"),audit=useApi<{items:Audit[];hasMore:boolean}>("/admin/audit?pageInfo=1&page="+page,tab==="Audit log");
   const query=tab==="Users"?users:audit;
   return <main className="page"><header className="page-heading"><h1>Administration</h1><p>Manage workspace roles and review changes.</p></header>
     <div className="tabs">{["Users","Audit log"].map(item=><button key={item} className={tab===item?"active":""} onClick={()=>{setPage(1);setTab(item)}}>{item}</button>)}</div>
     {query.isPending?<Loading/>:query.error?<ErrorText error={query.error}/>:<section className="panel admin-panel">
-      {tab==="Users"?users.data?.map(user=><div key={user.id} className="admin-row"><span className="inline"><Avatar user={user} size={32}/><span><strong>{user.name}</strong><small>{user.email}</small></span></span><select aria-label={"Role for "+user.name} value={user.role} disabled={user.id===me.data?.id} onChange={e=>void action("/admin/users/"+user.id,"PATCH",{role:e.target.value},"Role updated")}><Options values={roles}/></select></div>):audit.data?.map(item=><div key={item.id} className="admin-row"><div><strong>{item.action}</strong><small>{item.actor.name} · {formatTime(item.createdAt)}{item.ticketId&&<> · <Link to={"/tickets/"+item.ticketId}>Ticket {item.ticketId}</Link></>}</small><details><summary>Change details</summary><pre>{JSON.stringify(item.detail,null,2)}</pre></details></div></div>)}
-      {!query.data?.length&&<Empty title="No entries on this page"/>}
+      {tab==="Users"?users.data?.items.map(user=><div key={user.id} className="admin-row"><span className="inline"><Avatar user={user} size={32}/><span><strong>{user.name}</strong><small>{user.email}</small></span></span><select aria-label={"Role for "+user.name} value={user.role} disabled={user.id===me.data?.id} onChange={e=>void action("/admin/users/"+user.id,"PATCH",{role:e.target.value},"Role updated")}><Options values={roles}/></select></div>):audit.data?.items.map(item=><div key={item.id} className="admin-row"><div><strong>{item.action}</strong><small>{item.actor.name} · {formatTime(item.createdAt)}{item.ticketId&&<> · <Link to={"/tickets/"+item.ticketId}>Ticket {item.ticketId}</Link></>}</small><details><summary>Change details</summary><pre>{JSON.stringify(item.detail,null,2)}</pre></details></div></div>)}
+      {!query.data?.items.length&&<Empty title="No entries on this page"/>}
     </section>}
-    {(page>1||query.data?.length===50)&&<div className="pagination"><IconButton label="Previous page" onClick={()=>setPage(page-1)} disabled={page===1}><ChevronLeft size={17}/></IconButton>Page {page}<IconButton label="Next page" onClick={()=>setPage(page+1)} disabled={query.data?.length!==50}><ChevronRight size={17}/></IconButton></div>}
+    {(page>1||query.data?.hasMore)&&<div className="pagination"><IconButton label="Previous page" onClick={()=>setPage(page-1)} disabled={page===1}><ChevronLeft size={17}/></IconButton>Page {page}<IconButton label="Next page" onClick={()=>setPage(page+1)} disabled={!query.data?.hasMore}><ChevronRight size={17}/></IconButton></div>}
   </main>;
 }

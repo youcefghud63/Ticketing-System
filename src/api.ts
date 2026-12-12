@@ -12,7 +12,7 @@ export type Link={sourceId:number;targetId:number;kind:string};
 export type Detail=Ticket & {comments:{id:number;body:string;author:User;createdAt:string;updatedAt:string}[];attachments:{id:number;name:string;size:number}[];activity:Audit[];watches:{userId:number}[];parent:TicketRef|null;subtasks:TicketRef[];outgoing:(Link&{target:TicketRef})[];incoming:(Link&{source:TicketRef})[]};
 export type Notice={id:number;ticketId:number;kind:string;read:boolean;message:string;createdAt:string};
 export type Audit={id:number;ticketId:number|null;action:string;detail:unknown;actor:User;createdAt:string};
-export type Metric=Pick<Ticket,"createdAt"|"resolvedAt"|"status"|"priority"> & {assignee:{name:string}|null};
+export type Metric=Pick<Ticket,"createdAt"|"resolvedAt"|"status"|"priority"> & {assignee:{id:number;name:string}|null};
 export type SavedView={id:number;name:string;filters:Filters};
 export type TicketPage={tickets:Ticket[];total:number;page:number};
 export class ApiError extends Error { constructor(public status:number,message:string){super(message)} }
@@ -37,6 +37,7 @@ export async function api<T>(path:string,method="GET",body?:unknown,retry=true):
     csrf=undefined;
     return api(path,method,body,false);
   }
+  if(response.status===401&&!path.startsWith("/auth/")){csrf=undefined;window.dispatchEvent(new Event("orbit-session-expired"))}
   if(!response.ok) throw new ApiError(response.status,data.error);
   return data;
 }
@@ -47,10 +48,11 @@ export function useAction() {
   return async(path:string,method:string,body?:unknown,message?:string)=>{
     try {
       await api(path,method,body);
-      void cache.invalidateQueries();
+      await cache.invalidateQueries();
       if(message) toast(message);
       return true;
     } catch(error) {
+      if(error instanceof ApiError&&[403,404,409].includes(error.status))void cache.invalidateQueries();
       toast(error instanceof Error?error.message:"Try again.",true);
       return false;
     }
@@ -60,5 +62,4 @@ export const manager=(user:User)=>["Admin","Project Manager"].includes(user.role
 export const ref=(ticket:Ticket)=>ticket.project.key+"-"+ticket.number;
 export const dateOnly=(value:string|null)=>value?.slice(0,10)??"";
 export const formatDate=(value:string)=>new Date(dateOnly(value)+"T00:00:00").toLocaleDateString(undefined,{month:"short",day:"numeric"});
-export const today=()=>{const date=new Date();return [date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-")};
 export const formatTime=(value:string)=>new Date(value).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});

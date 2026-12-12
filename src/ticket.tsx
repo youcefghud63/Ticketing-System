@@ -1,9 +1,10 @@
-import { lazy, Suspense, useState, type FormEvent } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Bell, BellOff, ExternalLink, FileText, Link2, Paperclip, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { priorities, statuses, ticketInput, ticketPatch, types } from "../shared/model";
-import { dateOnly, formatTime, ref, useAction, useApi, type Detail, type Project, type TicketPage, type TicketRef, type User } from "./api";
+import { api, dateOnly, formatTime, ref, useAction, useApi, type Detail, type Project, type TicketRef, type User } from "./api";
 import { Avatar, Empty, ErrorText, IconButton, Loading, Modal, Options, StatusIcon, TypeIcon } from "./ui";
 
 const Markdown=lazy(()=>import("./markdown"));
@@ -57,20 +58,24 @@ export function TicketDetail({id,user,projects,side=false}:{id:number;user:User;
 function TicketContent({ticket,project,user,side}:{ticket:Detail;project:Project;user:User;side:boolean}){
   const action=useAction(),path="/tickets/"+ticket.id,editable=user.role!=="Reporter"&&!project.archived;
   const [desc,setDesc]=useState<string|null>(null),[tab,setTab]=useState("Comments"),[title,setTitle]=useState<string|null>(null),[linkOpen,setLinkOpen]=useState(false);
-  const patch=async (fields:Record<string,unknown>)=>{
+  const [validation,setValidation]=useState(""),[savingLabels,setSavingLabels]=useState(false);
+  const titleVersion=useRef(ticket.updatedAt),descriptionVersion=useRef(ticket.updatedAt);
+  const patch=async (fields:Record<string,unknown>,expectedUpdatedAt=ticket.updatedAt)=>{
     const validated=ticketPatch.safeParse(fields);
-    if(!validated.success)return false;
-    return action(path,"PATCH",validated.data);
+    if(!validated.success){setValidation(validated.error.issues[0].message);return false}
+    setValidation("");
+    return action(path,"PATCH",{...validated.data,expectedUpdatedAt});
   };
   return <article className="ticket-detail">
     <div className="between detail-ref"><span><TypeIcon type={ticket.type}/> {ref(ticket)}</span><span className="inline">
       {editable&&<IconButton label={ticket.watches.length?"Unfollow ticket":"Follow ticket"} onClick={()=>void action(path+"/watch","PUT",{enabled:!ticket.watches.length},ticket.watches.length?"Unfollowed ticket":"Following ticket")}>{ticket.watches.length?<BellOff size={17}/>:<Bell size={17}/>}</IconButton>}
       {side?<Link className="icon-button" title="Open full page" aria-label="Open full page" to={path}><ExternalLink size={17}/></Link>:<Link className="button" to={"/projects/"+project.id+"/board"}>Open board</Link>}
     </span></div>
-    {title!==null?<form className="inline" onSubmit={async event=>{event.preventDefault();if(await patch({title}))setTitle(null)}}><input autoFocus aria-label="Title" required maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/><button className="button primary">Save</button><button className="button" type="button" onClick={()=>setTitle(null)}>Cancel</button></form>:<div className="inline"><h1>{ticket.title}</h1>{editable&&<IconButton label="Edit title" onClick={()=>setTitle(ticket.title)}><Pencil size={15}/></IconButton>}</div>}
+    {validation&&<p role="alert">{validation}</p>}
+    {title!==null?<form className="inline" onSubmit={async event=>{event.preventDefault();if(await patch({title},titleVersion.current))setTitle(null)}}><input autoFocus aria-label="Title" required maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/><button className="button primary">Save</button><button className="button" type="button" onClick={()=>setTitle(null)}>Cancel</button></form>:<div className="inline"><h1>{ticket.title}</h1>{editable&&<IconButton label="Edit title" onClick={()=>{titleVersion.current=ticket.updatedAt;setTitle(ticket.title)}}><Pencil size={15}/></IconButton>}</div>}
     <div className="detail-grid">
       <section>
-        {desc===null?<><div className="between"><h2>Description</h2>{editable&&<IconButton label="Edit description" onClick={()=>setDesc(ticket.description)}><Pencil size={15}/></IconButton>}</div><div className="markdown"><TicketMarkdown>{ticket.description||"*No description yet.*"}</TicketMarkdown></div></>:<><Description value={desc} onChange={setDesc}/><div className="form-actions"><button className="button" onClick={()=>setDesc(null)}>Cancel</button><button className="button primary" onClick={async()=>{if(await patch({description:desc}))setDesc(null)}}>Save description</button></div></>}
+        {desc===null?<><div className="between"><h2>Description</h2>{editable&&<IconButton label="Edit description" onClick={()=>{descriptionVersion.current=ticket.updatedAt;setDesc(ticket.description)}}><Pencil size={15}/></IconButton>}</div><div className="markdown"><TicketMarkdown>{ticket.description||"*No description yet.*"}</TicketMarkdown></div></>:<><Description value={desc} onChange={setDesc}/><div className="form-actions"><button className="button" onClick={()=>setDesc(null)}>Cancel</button><button className="button primary" onClick={async()=>{if(await patch({description:desc},descriptionVersion.current))setDesc(null)}}>Save description</button></div></>}
         <div className="detail-section"><div className="between"><h2>Related tickets</h2>{editable&&<button className="button" onClick={()=>setLinkOpen(!linkOpen)}><Link2 size={15}/> Link ticket</button>}</div>
           {linkOpen&&<RelatedPicker project={project} ticket={ticket} onSave={async(targetId,kind)=>{if(await action(path+"/links","POST",{targetId,kind},"Linked ticket"))setLinkOpen(false)}}/>}
           {ticket.parent&&<RelatedRow label="Parent" project={project} ticket={ticket.parent}/>}
@@ -98,7 +103,7 @@ function TicketContent({ticket,project,user,side}:{ticket:Detail;project:Project
         <label>Due date<input key={ticket.dueDate??"undated"} type="date" defaultValue={dateOnly(ticket.dueDate)} onBlur={e=>{if(e.target.value!==dateOnly(ticket.dueDate))void patch({dueDate:e.target.value||null})}}/></label>
         <label>Story points<input key={ticket.estimate??"unestimated"} type="number" min={0} max={100} defaultValue={ticket.estimate??""} onBlur={e=>{const estimate=e.target.value===""?null:Number(e.target.value);if(e.target.validity.valid&&estimate!==ticket.estimate)void patch({estimate})}}/></label>
         <label>Sprint<select value={ticket.sprintId??""} onChange={e=>void patch({sprintId:Number(e.target.value)||null})}><option value="">No sprint</option>{project.sprints.map(sprint=><option key={sprint.id} value={sprint.id}>{sprint.name}</option>)}</select></label>
-        <div className="details-labels"><strong>Labels</strong>{project.labels.map(label=><label key={label.id}><input type="checkbox" checked={ticket.labels.some(item=>item.id===label.id)} onChange={e=>void patch({labelIds:e.target.checked?[...ticket.labels.map(item=>item.id),label.id]:ticket.labels.filter(item=>item.id!==label.id).map(item=>item.id)})}/>{label.name}</label>)}</div>
+        <div className="details-labels"><strong>Labels</strong>{project.labels.map(label=><label key={label.id}><input type="checkbox" checked={ticket.labels.some(item=>item.id===label.id)} disabled={savingLabels} aria-busy={savingLabels} onChange={async e=>{setSavingLabels(true);try{await patch({labelIds:e.target.checked?[...ticket.labels.map(item=>item.id),label.id]:ticket.labels.filter(item=>item.id!==label.id).map(item=>item.id)})}finally{setSavingLabels(false)}}}/>{label.name}</label>)}</div>
       </fieldset></aside>
     </div>
   </article>;
@@ -106,26 +111,30 @@ function TicketContent({ticket,project,user,side}:{ticket:Detail;project:Project
 function RelatedRow({label,ticket,project,remove}:{label:string;ticket:TicketRef;project:Project;remove?:()=>void}){
   return <div className="related-row"><small>{label}</small><Link to={"/tickets/"+ticket.id}>{project.key}-{ticket.number} · {ticket.title}</Link>{remove&&<IconButton label="Remove link" onClick={remove}><Trash2 size={15}/></IconButton>}</div>;
 }
-function useCandidates(project:Project,ticket:Detail,search:string){
-  const query=useApi<{tickets:TicketRef[]}>("/search?q="+encodeURIComponent(search.trim()),!!search.trim());
-  const page=useApi<TicketPage>("/projects/"+project.id+"/tickets",!search.trim());
-  const list=search.trim()?(query.data?.tickets??[]).filter(row=>"project" in row&&(row.project as Project).id===project.id):page.data?.tickets??[];
-  return list.filter(row=>row.id!==ticket.id);
+function useCandidates(project:Project,ticket:Detail,search:string,enabled=true){
+  const path="/projects/"+project.id+"/ticket-candidates?exclude="+ticket.id+"&q="+encodeURIComponent(search.trim());
+  const query=useInfiniteQuery({queryKey:[path],enabled,initialPageParam:0,
+    queryFn:({pageParam})=>api<{items:TicketRef[];nextCursor:number|null}>(path+"&after="+pageParam),
+    getNextPageParam:last=>last.nextCursor??undefined});
+  return {rows:query.data?.pages.flatMap(page=>page.items)??[],controls:<>
+    {query.error&&<ErrorText error={query.error}/>}
+    {query.hasNextPage&&<button type="button" className="button" disabled={query.isFetchingNextPage} onClick={()=>void query.fetchNextPage()}>More matching tickets</button>}
+  </>};
 }
 function RelatedPicker({project,ticket,onSave}:{project:Project;ticket:Detail;onSave:(id:number,kind:string)=>void}){
   const [search,setSearch]=useState(""), candidates=useCandidates(project,ticket,search);
   return <form className="related-picker" onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);onSave(Number(data.get("ticket")),String(data.get("kind")))}}>
-    <input aria-label="Find ticket to link" placeholder="Find by title or ID" value={search} onChange={e=>setSearch(e.target.value)}/>
+    <input aria-label="Find ticket to link" maxLength={100} placeholder="Find by title or ID" value={search} onChange={e=>setSearch(e.target.value)}/>
     <select aria-label="Link kind" name="kind"><Options values={["relates to","blocks","blocked by"]}/></select>
-    <select aria-label="Linked ticket" name="ticket" required defaultValue=""><option value="">Select ticket</option>{candidates.map(row=><option key={row.id} value={row.id}>{project.key}-{row.number} · {row.title}</option>)}</select>
-    <button className="button primary">Link</button>
+    <select aria-label="Linked ticket" name="ticket" required defaultValue=""><option value="">Select ticket</option>{candidates.rows.map(row=><option key={row.id} value={row.id}>{project.key}-{row.number} · {row.title}</option>)}</select>
+    {candidates.controls}<button className="button primary">Link</button>
   </form>;
 }
 function ParentPicker({project,ticket,onSave}:{project:Project;ticket:Detail;onSave:(id:number|null)=>void}){
   const [open,setOpen]=useState(false),[search,setSearch]=useState("");
-  const candidates=useCandidates(project,ticket,search);
+  const candidates=useCandidates(project,ticket,search,open);
   if(!open)return <button className="text-button" onClick={()=>setOpen(true)}>{ticket.parent?"Change parent":"Set parent ticket"}</button>;
-  return <div className="related-picker"><input aria-label="Find parent" placeholder="Find by title or ID" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Parent ticket" value={ticket.parentId??""} onChange={e=>onSave(Number(e.target.value)||null)}><option value="">No parent</option>{ticket.parent&&!candidates.some(c=>c.id===ticket.parentId)&&<option value={ticket.parent.id}>{ticket.parent.title}</option>}{candidates.map(row=><option key={row.id} value={row.id}>{row.title}</option>)}</select><button className="button" onClick={()=>setOpen(false)}>Close</button></div>;
+  return <div className="related-picker"><input aria-label="Find parent" maxLength={100} placeholder="Find by title or ID" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Parent ticket" value={ticket.parentId??""} onChange={e=>onSave(Number(e.target.value)||null)}><option value="">No parent</option>{ticket.parent&&!candidates.rows.some(c=>c.id===ticket.parentId)&&<option value={ticket.parent.id}>{ticket.parent.title}</option>}{candidates.rows.map(row=><option key={row.id} value={row.id}>{row.title}</option>)}</select>{candidates.controls}<button className="button" onClick={()=>setOpen(false)}>Close</button></div>;
 }
 function Comments({ticket,editable,user}:{ticket:Detail;editable:boolean;user:User}){
   const [text,setText]=useState(""),[edit,setEdit]=useState<{id:number;body:string}|null>(null),[pending,setPending]=useState(false);

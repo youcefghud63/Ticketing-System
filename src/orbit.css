@@ -339,10 +339,10 @@
   border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
   border-radius: 50%;
   transform: rotate(-15deg);
-  animation: orbit-drift 12s ease-in-out infinite;
+  animation: orbit-drift 1.2s ease-out 1;
 }
-.project-orbit span:nth-child(2) { height: 110px; margin-top: -55px; animation-delay: -2s }
-.project-orbit span:nth-child(3) { height: 146px; margin-top: -73px; animation-delay: -4s }
+.project-orbit span:nth-child(2) { height: 110px; margin-top: -55px; animation-delay: 60ms }
+.project-orbit span:nth-child(3) { height: 146px; margin-top: -73px; animation-delay: 100ms }
 .project-orbit span:first-child::after, .project-orbit span:nth-child(3)::after {
   content: "";
   position: absolute;
@@ -374,7 +374,7 @@
   background: radial-gradient(circle at 32% 30%, #b7ecfa, #a497f2 35%, #6960bd 68%, #7567c73b);
   box-shadow: 0 0 25px #8976e94d, inset 0 0 16px #e7e5ff68;
   opacity: .74;
-  animation: orbit-float 8s ease-in-out infinite;
+  animation: orbit-float 1.2s ease-out 1;
 }
 
 @keyframes orbit-drift {

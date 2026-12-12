@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Activity, Bell, ChartNoAxesColumn, ChevronDown, ChevronRight, CircleHelp, Command, FolderKanban, Layers3, ListFilter, LogOut, Menu, Moon, Plus, Search, Settings, Shield, Sun, Timer, X } from "lucide-react";
@@ -31,7 +31,15 @@ function Auth() {
     </form><button className="text-button" onClick={()=>{setRegister(!register);setError("")}}>{register?"Already have an account? Sign in":"New to Orbit? Create an account"}</button></section></main>;
 }
 export function App(){
-  const me=useApi<User|null>("/auth/me");
+  const me=useApi<User|null>("/auth/me"),cache=useQueryClient();
+  useEffect(()=>{
+    function expired(){
+      cache.setQueryData(["/auth/me"],null);
+      cache.removeQueries({predicate:q=>q.queryKey[0]!=="/auth/me"});
+    }
+    window.addEventListener("orbit-session-expired",expired);
+    return ()=>window.removeEventListener("orbit-session-expired",expired);
+  },[cache]);
   const [toast,setToast]=useState<{message:string;isError:boolean}|null>(null);
   const [theme,setTheme]=useState(()=>localStorage.getItem("orbit-theme")??"system");
   useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem("orbit-theme",theme)},[theme]);
@@ -45,12 +53,16 @@ const projectNav=[["board","Board",FolderKanban],["list","List",ListFilter],["ba
 function Workspace({user,theme,setTheme}:{user:User;theme:string;setTheme:(theme:string)=>void}){
   const query=useApi<Project[]>("/projects"), projects=query.data??[], loc=useLocation(), navigate=useNavigate(), cache=useQueryClient();
   const routeProject=Number(loc.pathname.match(/^\/projects\/(\d+)/)?.[1]);
-  const active=projects.find(project=>project.id===routeProject)??projects.find(project=>project.id===Number(sessionStorage.getItem("orbit-project")))??projects.find(project=>project.key==="WEB")??projects[0];
+  const ticketRoute=/^\/tickets\/([^/]+)\/?$/.exec(loc.pathname);
+  const opened=useApi<{project:{id:number}}>("/tickets/"+ticketRoute?.[1],!!ticketRoute&&/^\d+$/.test(ticketRoute[1]));
+  const active=loc.pathname.startsWith("/projects/")?projects.find(project=>project.id===routeProject):ticketRoute?projects.find(project=>project.id===opened.data?.project.id):projects.find(project=>project.id===Number(sessionStorage.getItem("orbit-project")))??projects.find(project=>project.key==="WEB")??projects[0];
   const selectedSprint=loc.pathname.endsWith("/sprints")?active?.sprints.find(item=>item.id===Number(new URLSearchParams(loc.search).get("sprint")))?.id:null;
   const [noticePage,setNoticePage]=useState(1);
+  const accountMenu=useRef<HTMLDivElement>(null);
   const [create,setCreate]=useState<TicketDefaults|null>(null),[search,setSearch]=useState(false),[help,setHelp]=useState(false),[notice,setNotice]=useState(false),[menu,setMenu]=useState(false),[projectsOpen,setProjectsOpen]=useState(false),[drawer,setDrawer]=useState(false),[newProject,setNewProject]=useState(false);
   const dark=theme==="dark"||(theme==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches); const notices=useApi<{items:Notice[];unread:number;hasMore:boolean}>("/notifications?page="+noticePage,true,30000);
   const action=useAction();
+  useEffect(()=>{if(menu)accountMenu.current?.querySelector("button")?.focus()},[menu]);
   useEffect(()=>{if(active)sessionStorage.setItem("orbit-project",String(active.id))},[active]);
   useEffect(()=>{
     function key(event:KeyboardEvent){
@@ -90,7 +102,7 @@ function Workspace({user,theme,setTheme}:{user:User;theme:string;setTheme:(theme
         {manager(user)&&<NavLink to={base+"/settings"}><Settings size={17}/>Project settings</NavLink>}</>}
         {user.role==="Admin"&&<NavLink to="/admin"><Shield size={17}/>Administration</NavLink>}
       </nav>
-      <div className="sidebar-bottom"><NavLink to="/settings" onClick={()=>setDrawer(false)}><Settings size={16}/> Settings</NavLink><button className="sidebar-user" onClick={()=>setMenu(!menu)} aria-expanded={menu}><Avatar user={user} size={32}/><span><strong>{user.name}</strong><small>{user.role}</small></span><ChevronDown size={14}/></button></div>
+      <div className="sidebar-bottom"><NavLink to="/settings" onClick={()=>setDrawer(false)}><Settings size={16}/> Settings</NavLink><button className="sidebar-user" onClick={()=>{setDrawer(false);setMenu(true)}} aria-expanded={menu}><Avatar user={user} size={32}/><span><strong>{user.name}</strong><small>{user.role}</small></span><ChevronDown size={14}/></button></div>
     </aside>
     <div className="main-shell">
       <header className="topbar">
@@ -106,7 +118,7 @@ function Workspace({user,theme,setTheme}:{user:User;theme:string;setTheme:(theme
             {notices.data?.items.map(item=><button key={item.id} onClick={async()=>{if(!await action("/notifications/read","POST",{id:item.id}))return;setNotice(false);navigate("/tickets/"+item.ticketId)}}><span className={item.read?"notice-read":"notice-unread"}/><span>{item.message}<small>{new Date(item.createdAt).toLocaleDateString()}</small></span></button>)}{(noticePage>1||notices.data?.hasMore)&&<div className="pagination"><button disabled={noticePage===1} onClick={()=>setNoticePage(n=>n-1)}>Previous notifications</button><button disabled={!notices.data?.hasMore} onClick={()=>setNoticePage(n=>n+1)}>Next notifications</button></div>}</div>}
           </div>
           <div className="anchor"><IconButton label="User menu" onClick={()=>setMenu(!menu)}><Avatar user={user} size={28}/></IconButton>
-          {menu&&<div className="popover account-menu"><div className="popover-heading">{user.name}<IconButton label="Close user menu" onClick={()=>setMenu(false)}><X size={15}/></IconButton></div><button onClick={()=>setTheme(dark?"light":"dark")}>{dark?<Sun size={16}/>:<Moon size={16}/>} {dark?"Light mode":"Dark mode"}</button><Link to="/settings" onClick={()=>setMenu(false)}><Settings size={16}/> Settings</Link><button onClick={logout}><LogOut size={16}/> Sign out</button></div>}</div>
+          {menu&&<div className="popover account-menu" ref={accountMenu}><div className="popover-heading">{user.name}<IconButton label="Close user menu" onClick={()=>setMenu(false)}><X size={15}/></IconButton></div><button onClick={()=>setTheme(dark?"light":"dark")}>{dark?<Sun size={16}/>:<Moon size={16}/>} {dark?"Light mode":"Dark mode"}</button><Link to="/settings" onClick={()=>setMenu(false)}><Settings size={16}/> Settings</Link><button onClick={logout}><LogOut size={16}/> Sign out</button></div>}</div>
         </div>
       </header>
       {query.isPending?<Loading/>:query.error?<ErrorText error={query.error}/>:<Routes>
@@ -131,7 +143,7 @@ function ProjectRoute({user,projects,onCreate}:{user:User;projects:Project[];onC
   if(section==="settings")return manager(user)?<main className="page"><ProjectSettings key={project.id} project={project} user={user}/></main>:<Empty title="Project manager access required"/>;
   if(section==="dashboard")return <Dashboard project={project}/>;
   if(!["board","list","backlog","sprints"].includes(section??""))return <Empty title="View not found"/>;
-  return <ProjectView key={project.id} project={project} user={user} view={section!} onCreate={onCreate}/>;
+  return <ProjectView key={project.id+":"+section} project={project} user={user} view={section!} onCreate={onCreate}/>;
 }
 function FullTicket({user,projects}:{user:User;projects:Project[]}) {
   const {ticketId}=useParams();
