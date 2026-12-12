@@ -25,12 +25,12 @@ export function registerProjects(api:Router) {
   api.patch("/projects/:projectId",async(req,res)=>{
     managers(req);
     const id=param(req.params.projectId);
-    const previous=await projectAccess(req.actor,id);
     const {memberChanges,...fields}=projectPatch.parse(req.body);
     const add=[...new Set(memberChanges?.add)];
     const remove=[...new Set(memberChanges?.remove)];
     check(!remove.includes(req.actor.id),400,"You cannot remove yourself from this project.");
     const result=await db.$transaction(async tx=>{
+      const previous=await projectAccess(req.actor,id,false,tx);
       if(add.length) {
         check(await tx.user.count({where:{id:{in:add}}})===add.length,400,"Select existing project members.");
         const current=await tx.member.findMany({where:{projectId:id,userId:{in:add}},select:{userId:true}});
@@ -56,21 +56,31 @@ export function registerProjects(api:Router) {
   api.post("/projects/:projectId/labels",async(req,res)=>{
     managers(req);
     const projectId=param(req.params.projectId);
-    await projectAccess(req.actor,projectId,true);
-    res.status(201).json(await db.label.create({data:{...z.object({name,color}).parse(req.body),projectId}}));
+    const input=z.object({name,color}).parse(req.body);
+    const label=await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,true,tx);
+      return tx.label.create({data:{...input,projectId}});
+    });
+    res.status(201).json(label);
   });
   api.patch("/projects/:projectId/labels/:labelId",async(req,res)=>{
     managers(req);
     const projectId=param(req.params.projectId), id=param(req.params.labelId);
-    await projectAccess(req.actor,projectId,true);
-    check(await db.label.findFirst({where:{id,projectId}}),404,"Label not found.");
-    res.json(await db.label.update({where:{id},data:z.object({name,color}).partial().parse(req.body)}));
+    const input=z.object({name,color}).partial().parse(req.body);
+    res.json(await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,true,tx);
+      check(await tx.label.findFirst({where:{id,projectId}}),404,"Label not found.");
+      return tx.label.update({where:{id},data:input});
+    }));
   });
   api.delete("/projects/:projectId/labels/:labelId",async(req,res)=>{
     managers(req);
     const projectId=param(req.params.projectId);
-    await projectAccess(req.actor,projectId,true);
-    check((await db.label.deleteMany({where:{id:param(req.params.labelId),projectId}})).count,404,"Label not found.");
+    const id=param(req.params.labelId);
+    await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,true,tx);
+      check((await tx.label.deleteMany({where:{id,projectId}})).count,404,"Label not found.");
+    });
     res.sendStatus(204);
   });
   api.get("/admin/users",async(req,res)=>{

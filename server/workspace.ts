@@ -9,37 +9,41 @@ export function registerWorkspace(api:Router) {
   api.post("/projects/:projectId/sprints",async(req,res)=>{
     managers(req);
     const projectId=param(req.params.projectId);
-    await projectAccess(req.actor,projectId,true);
     const input=sprintInput.parse(req.body);
-    res.status(201).json(await db.sprint.create({data:{projectId,name:input.name,startsAt:new Date(input.startsAt),endsAt:new Date(input.endsAt)}}));
+    const sprint=await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,true,tx);
+      return tx.sprint.create({data:{projectId,name:input.name,startsAt:new Date(input.startsAt),endsAt:new Date(input.endsAt)}});
+    });
+    res.status(201).json(sprint);
   });
   api.patch("/sprints/:sprintId",async(req,res)=>{
     managers(req);
     const id=param(req.params.sprintId);
     const {status}=z.object({status:z.enum(["Active","Completed"])}).parse(req.body);
-    const sprint=await db.sprint.findFirst({where:{id,project:scope(req.actor)}});
-    check(sprint,404,"Sprint not found.");
-    await projectAccess(req.actor,sprint.projectId,true);
     res.json(await db.$transaction(async tx=>{
-      const current=await tx.sprint.findUniqueOrThrow({where:{id}});
+      const current=await tx.sprint.findFirst({where:{id,project:scope(req.actor)}});
+      check(current,404,"Sprint not found.");
+      await projectAccess(req.actor,current.projectId,true,tx);
       check((current.status==="Planned"&&status==="Active") || (current.status==="Active"&&status==="Completed"),409,"This sprint cannot make that transition.");
-      if(status==="Active") check(!await tx.sprint.findFirst({where:{projectId:sprint.projectId,status:"Active"}}),409,"Complete the active sprint before starting another.");
+      if(status==="Active") check(!await tx.sprint.findFirst({where:{projectId:current.projectId,status:"Active"}}),409,"Complete the active sprint before starting another.");
       const result=await tx.sprint.update({where:{id},data:{status,...(status==="Active"?{startedAt:new Date()}:{completedAt:new Date()})}});
-      await activity(tx,req.actor.id,status==="Active"?"Started sprint":"Completed sprint",{sprint:sprint.name,projectId:sprint.projectId});
+      await activity(tx,req.actor.id,status==="Active"?"Started sprint":"Completed sprint",{sprint:current.name,projectId:current.projectId});
       return result;
     }));
   });
   api.get("/projects/:projectId/views",async(req,res)=>{
     const projectId=param(req.params.projectId);
     await projectAccess(req.actor,projectId);
-    res.json(await db.savedView.findMany({where:{projectId,userId:req.actor.id},orderBy:{name:"asc"}}));
+    res.json(await db.savedView.findMany({where:{projectId,userId:req.actor.id,project:scope(req.actor)},orderBy:{name:"asc"}}));
   });
   api.post("/projects/:projectId/views",async(req,res)=>{
     const projectId=param(req.params.projectId);
-    await projectAccess(req.actor,projectId);
     const {name:viewName,filters}=z.object({name,filters:filterInput}).parse(req.body);
     const key={projectId,userId:req.actor.id,name:viewName};
-    res.json(await db.savedView.upsert({where:{userId_projectId_name:key},create:{...key,filters},update:{filters}}));
+    res.json(await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,false,tx);
+      return tx.savedView.upsert({where:{userId_projectId_name:key},create:{...key,filters},update:{filters}});
+    }));
   });
   api.delete("/views/:viewId",async(req,res)=>{
     check((await db.savedView.deleteMany({where:{id:param(req.params.viewId),userId:req.actor.id}})).count,404,"View not found.");
@@ -71,7 +75,7 @@ export function registerWorkspace(api:Router) {
   api.get("/projects/:projectId/metrics",async(req,res)=>{
     const projectId=param(req.params.projectId);
     await projectAccess(req.actor,projectId);
-    const tickets=await db.ticket.findMany({where:{projectId},select:{createdAt:true,resolvedAt:true,status:true,priority:true,sprintId:true,estimate:true,assignee:{select:{name:true}}}});
+    const tickets=await db.ticket.findMany({where:{projectId,project:scope(req.actor)},select:{createdAt:true,resolvedAt:true,status:true,priority:true,sprintId:true,estimate:true,assignee:{select:{name:true}}}});
     res.json(tickets);
   });
   api.get("/notifications",async(req,res)=>{

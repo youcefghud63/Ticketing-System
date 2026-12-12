@@ -33,7 +33,7 @@ Every regression runs. Open cases use an expected-failure annotation. Playwright
 | B3 | `e2e/workflow-safety.spec.ts`, two cases | The overdue filter includes a completed ticket. At a fixed UTC/Los Angeles day boundary, API inclusion disagrees with the browser's overdue indicator. |
 | S1 | `e2e/security.spec.ts` | Fixed. Production rejects demo seeding. Environment-driven bootstrap creates one administrator. |
 | S2 | `e2e/security.spec.ts`, two cases | A bare PNG signature and a PDF header without a document are accepted and stored. |
-| S7 | `e2e/security.spec.ts` | A valid test upload that is already in flight returns HTTP 204 after its requester loses project access. |
+| S7 | `e2e/security.spec.ts` | Fixed. The upload is denied after membership revocation and leaves no stored attachment. |
 | C1 | `e2e/proxy-rate-limit.spec.ts` | Fixed. Exhausting one client bucket through a trusted proxy leaves the other client unaffected. Default trust ignores forwarding headers. |
 | P1 | `e2e/security.spec.ts` | A repeated notification read prepares 58 SQL statements after five due tickets are added. The budget in this fixture is 33. |
 
@@ -49,4 +49,4 @@ Five samples were rerun in a disposable copy. Each temporary mutation caused the
 | T4 CSV escaping | Remove formula-prefix handling | The exported cell no longer contained the expected protective apostrophe. |
 | T4 project metrics | Remove project scope from the metrics query | The response returned more than the two expected project rows. |
 
-Local verification completed with 3 passing Vitest tests and 93 Playwright cases. The Playwright result contained 85 ordinary passes and 8 expected failures, with zero unexpected failures or skips.
+Local verification completed with 3 passing Vitest tests and 93 Playwright cases. The Playwright result contained 86 ordinary passes and 7 expected failures, with zero unexpected failures or skips.

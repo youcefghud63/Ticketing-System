@@ -24,14 +24,14 @@ export function editors(req:Request) { check(req.actor.role!=="Reporter",403,"Yo
 export function managers(req:Request) { check(["Admin","Project Manager"].includes(req.actor.role),403,"Project manager access required."); }
 export function admins(req:Request) { check(req.actor.role==="Admin",403,"Administrator access required."); }
 export const scope = (actor:Actor) => actor.role==="Admin" ? {} : { members:{some:{userId:actor.id}} };
-export async function projectAccess(actor:Actor,id:number,write=false) {
-  const project = await db.project.findFirst({where:{id,...scope(actor)}});
+export async function projectAccess(actor:Actor,id:number,write=false,tx:Tx=db) {
+  const project = await tx.project.findFirst({where:{id,...scope(actor)}});
   check(project,404,"Project not found.");
   check(!write || !project.archived,409,"This project is archived.");
   return project;
 }
-export async function ticketAccess(actor:Actor,id:number,write=false) {
-  const ticket = await db.ticket.findFirst({where:{id,project:scope(actor)},include:{project:true}});
+export async function ticketAccess(actor:Actor,id:number,write=false,tx:Tx=db) {
+  const ticket = await tx.ticket.findFirst({where:{id,project:scope(actor)},include:{project:true}});
   check(ticket,404,"Ticket not found.");
   check(!write || !ticket.project.archived,409,"This project is archived.");
   return ticket;

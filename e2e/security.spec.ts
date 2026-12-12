@@ -139,7 +139,6 @@ test("S7 an upload does not persist after project membership is revoked mid-requ
         const status=await response;
         const count=server.db.prepare("SELECT count(*) AS n FROM Attachment WHERE ticketId=?").get(t.id);
         expect(status).toBeLessThan(500);
-        test.fail(true,"S7: authorization before reading the body is not rechecked");
         expect({denied:[403,404,409].includes(status),count}).toEqual({denied:true,count:{n:0}});
       } finally { req.destroy(); await response.catch(()=>undefined); }
     } finally { await dev.client.dispose(); await admin.client.dispose(); }

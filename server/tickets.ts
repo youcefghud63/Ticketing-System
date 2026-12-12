@@ -1,4 +1,4 @@
-import type { Router } from "express";
+import type { Request, Router } from "express";
 import { mentionedEmails } from "../shared/mentions";
 import type { Prisma } from "../generated/prisma/client";
 import multer from "multer";
@@ -71,7 +71,7 @@ export function registerTickets(api:Router) {
     await projectAccess(req.actor,projectId);
     const page=takePage(req.query.page);
     const queries=Object.fromEntries(Object.entries(req.query).map(([key,value])=>[key,["labelId","assigneeId","sprintId"].includes(key)?param(value):value]));
-    const where={projectId,...filtersWhere(filterInput.parse(queries))};
+    const where={projectId,project:scope(req.actor),...filtersWhere(filterInput.parse(queries))};
     const [tickets,total]=await db.$transaction([db.ticket.findMany({where,include:ticketRelations,orderBy:[{rank:"asc"},{id:"asc"}],skip:(page-1)*50,take:50}),db.ticket.count({where})]);
     res.json({tickets,total,page});
   });
@@ -81,7 +81,7 @@ export function registerTickets(api:Router) {
     res.write("ID,Title,Description,Type,Status,Priority,Assignee,Reporter,Labels,Due date,Estimate\r\n");
     let cursor=0;
     while(!res.destroyed) {
-      const batch=await db.ticket.findMany({where:{projectId:project.id,id:{gt:cursor}},include:ticketRelations,orderBy:{id:"asc"},take:200});
+      const batch=await db.ticket.findMany({where:{projectId:project.id,id:{gt:cursor},project:scope(req.actor)},include:ticketRelations,orderBy:{id:"asc"},take:200});
       if(!batch.length) break;
       for(const item of batch) res.write([project.key+"-"+item.number,item.title,item.description,item.type,item.status,item.priority,item.assignee?.name,item.reporter.name,item.labels.map(l=>l.name).join("; "),item.dueDate?.toISOString().slice(0,10),item.estimate].map(csv).join(",")+"\r\n");
       cursor=batch[batch.length-1].id;
@@ -90,10 +90,10 @@ export function registerTickets(api:Router) {
   });
   api.post("/projects/:projectId/tickets",async(req,res)=>{
     const projectId=param(req.params.projectId);
-    await projectAccess(req.actor,projectId,true);
     const input=ticketInput.parse(req.body);
     const {fields,labelIds}=split(input);
     const result=await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,true,tx);
       const project=await tx.project.update({where:{id:projectId},data:{sequence:{increment:1}}});
       await relations(tx,projectId,input);
       const ticket=await tx.ticket.create({data:{...fields,title:input.title,type:input.type,status:input.status,priority:input.priority,projectId,number:project.sequence,rank:project.sequence,reporterId:req.actor.id,labels:{connect:labelIds?.map(id=>({id}))},resolvedAt:input.status==="Done"?new Date():null},include:ticketRelations});
@@ -105,28 +105,31 @@ export function registerTickets(api:Router) {
   });
   api.get("/tickets/:ticketId",async(req,res)=>{
     const ticketId=param(req.params.ticketId);
-    await ticketAccess(req.actor,ticketId);
-    res.json(await db.ticket.findUnique({where:{id:ticketId},include:{...ticketRelations,
+    const ticket=await db.ticket.findFirst({where:{id:ticketId,project:scope(req.actor)},include:{...ticketRelations,
       comments:{include:{author:{select:person}},orderBy:{id:"asc"}},attachments:{select:{id:true,name:true,mime:true,size:true}},
       activity:{include:{actor:{select:person}},orderBy:{id:"desc"}},watches:{where:{userId:req.actor.id}},
       parent:{select:{id:true,number:true,title:true}},subtasks:{select:{id:true,number:true,title:true}},
       outgoing:{include:{target:{select:{id:true,number:true,title:true}}}},incoming:{include:{source:{select:{id:true,number:true,title:true}}}}
-    }}));
+    }});
+    check(ticket,404,"Ticket not found.");
+    res.json(ticket);
   });
   api.patch("/tickets/:ticketId",async(req,res)=>{
     editors(req);
-    const ticket=await ticketAccess(req.actor,param(req.params.ticketId),true);
-    const input=patchInput.parse(req.body);
-    res.json(await db.$transaction(tx=>updateTicket(tx,ticket.id,ticket.projectId,input,req.actor.id)));
+    const id=param(req.params.ticketId);
+    res.json(await db.$transaction(async tx=>{
+      const ticket=await ticketAccess(req.actor,id,true,tx);
+      return updateTicket(tx,ticket.id,ticket.projectId,patchInput.parse(req.body),req.actor.id);
+    }));
   });
   api.post("/projects/:projectId/bulk",async(req,res)=>{
     editors(req);
     const projectId=param(req.params.projectId);
-    await projectAccess(req.actor,projectId,true);
     const {ids,patch,remove,labelId}=z.object({ids:z.array(id).min(1).max(50),patch:patchInput.optional(),remove:z.boolean().optional(),labelId:id.optional()}).parse(req.body);
-    const tickets=await db.ticket.findMany({where:{id:{in:ids},projectId}});
-    check(tickets.length===new Set(ids).size,404,"Some tickets were not found in this project.");
     await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,true,tx);
+      const tickets=await tx.ticket.findMany({where:{id:{in:ids},projectId}});
+      check(tickets.length===new Set(ids).size,404,"Some tickets were not found in this project.");
       if(labelId) await relations(tx,projectId,{labelIds:[labelId]});
       for(const ticket of tickets) {
         if(remove) {
@@ -140,9 +143,9 @@ export function registerTickets(api:Router) {
   api.post("/projects/:projectId/reorder",async(req,res)=>{
     editors(req);
     const projectId=param(req.params.projectId);
-    await projectAccess(req.actor,projectId,true);
     const {ids}=z.object({ids:z.array(id).min(2).max(50)}).parse(req.body);
     await db.$transaction(async tx=>{
+      await projectAccess(req.actor,projectId,true,tx);
       const rows=await tx.ticket.findMany({where:{projectId,id:{in:ids},status:"Backlog"},orderBy:[{rank:"asc"},{id:"asc"}]});
       check(rows.length===ids.length,400,"Reorder tickets from the project backlog.");
       await Promise.all(ids.map((id,index)=>tx.ticket.update({where:{id},data:{rank:rows[index].rank}})));
@@ -152,9 +155,10 @@ export function registerTickets(api:Router) {
   });
   api.post("/tickets/:ticketId/comments",async(req,res)=>{
     editors(req);
-    const {id:ticketId}=await ticketAccess(req.actor,param(req.params.ticketId),true);
+    const ticketId=param(req.params.ticketId);
     const {body}=commentInput.parse(req.body);
     const comment=await db.$transaction(async tx=>{
+      await ticketAccess(req.actor,ticketId,true,tx);
       const result=await tx.comment.create({data:{body,ticketId,authorId:req.actor.id},include:{author:{select:person}}});
       const watches=await tx.watch.findMany({where:{ticketId}});
       await notify(tx,ticketId,watches.map(w=>w.userId),"comment","A watched ticket has a new comment",req.actor.id);
@@ -164,25 +168,29 @@ export function registerTickets(api:Router) {
     });
     res.status(201).json(comment);
   });
-  api.route("/tickets/:ticketId/comments/:commentId").all(async(req,_res,next)=>{
+  async function ownedComment(tx:Tx,req:Request,ticketId:number) {
     editors(req);
-    const ticket=await ticketAccess(req.actor,param(req.params.ticketId),true);
-    const comment=await db.comment.findFirst({where:{id:param(req.params.commentId),ticketId:ticket.id}});
+    await ticketAccess(req.actor,ticketId,true,tx);
+    const id=param(req.params.commentId);
+    const comment=await tx.comment.findFirst({where:{id,ticketId}});
     check(comment,404,"Comment not found.");
     check(comment.authorId===req.actor.id || req.actor.role==="Admin",403,"Only the author or an admin can manage this comment.");
-    next();
-  }).patch(async(req,res)=>{
-    const id=param(req.params.commentId), ticketId=param(req.params.ticketId);
-    const {body}=commentInput.parse(req.body);
+    return id;
+  }
+  api.route("/tickets/:ticketId/comments/:commentId").patch(async(req,res)=>{
+    const ticketId=param(req.params.ticketId);
     await db.$transaction(async tx=>{
+      const id=await ownedComment(tx,req,ticketId);
+      const {body}=commentInput.parse(req.body);
       await tx.comment.update({where:{id},data:{body}});
       await mentions(tx,ticketId,body,req.actor.id);
       await activity(tx,req.actor.id,"Edited comment",{commentId:id},ticketId);
     });
     res.sendStatus(204);
   }).delete(async(req,res)=>{
-    const id=param(req.params.commentId), ticketId=param(req.params.ticketId);
+    const ticketId=param(req.params.ticketId);
     await db.$transaction(async tx=>{
+      const id=await ownedComment(tx,req,ticketId);
       await tx.comment.delete({where:{id}});
       await activity(tx,req.actor.id,"Deleted comment",{commentId:id},ticketId);
     });
@@ -190,22 +198,26 @@ export function registerTickets(api:Router) {
   });
   api.put("/tickets/:ticketId/watch",async(req,res)=>{
     editors(req);
-    const {id:ticketId}=await ticketAccess(req.actor,param(req.params.ticketId),true);
+    const ticketId=param(req.params.ticketId);
     const {enabled}=z.object({enabled:z.boolean()}).parse(req.body);
     const key={ticketId,userId:req.actor.id};
-    if(enabled) await db.watch.upsert({where:{ticketId_userId:key},create:key,update:{}});
-    else await db.watch.deleteMany({where:key});
+    await db.$transaction(async tx=>{
+      await ticketAccess(req.actor,ticketId,true,tx);
+      if(enabled) await tx.watch.upsert({where:{ticketId_userId:key},create:key,update:{}});
+      else await tx.watch.deleteMany({where:key});
+    });
     res.sendStatus(204);
   });
   api.route("/tickets/:ticketId/links").post(async(req,res)=>{
     editors(req);
-    const source=await ticketAccess(req.actor,param(req.params.ticketId),true);
+    const sourceId=param(req.params.ticketId);
     const {targetId,kind}=z.object({targetId:id,kind:linkKinds}).parse(req.body);
-    check(targetId!==source.id && await db.ticket.findFirst({where:{id:targetId,projectId:source.projectId}}),400,"Select another ticket in this project.");
-    const link=kind==="blocked by"?{sourceId:targetId,targetId:source.id,kind:"blocks"}:
-      kind==="relates to"?{sourceId:Math.min(source.id,targetId),targetId:Math.max(source.id,targetId),kind}:
-      {sourceId:source.id,targetId,kind};
     await db.$transaction(async tx=>{
+      const source=await ticketAccess(req.actor,sourceId,true,tx);
+      check(targetId!==source.id && await tx.ticket.findFirst({where:{id:targetId,projectId:source.projectId}}),400,"Select another ticket in this project.");
+      const link=kind==="blocked by"?{sourceId:targetId,targetId:source.id,kind:"blocks"}:
+        kind==="relates to"?{sourceId:Math.min(source.id,targetId),targetId:Math.max(source.id,targetId),kind}:
+        {sourceId:source.id,targetId,kind};
       await tx.ticketLink.create({data:link});
       await activity(tx,req.actor.id,"Linked ticket",{targetId,kind},source.id);
       await activity(tx,req.actor.id,"Linked ticket",{targetId:source.id,kind:kind==="blocks"?"blocked by":kind==="blocked by"?"blocks":kind},targetId);
@@ -213,10 +225,11 @@ export function registerTickets(api:Router) {
     res.sendStatus(204);
   }).delete(async(req,res)=>{
     editors(req);
-    const ticket=await ticketAccess(req.actor,param(req.params.ticketId),true);
+    const ticketId=param(req.params.ticketId);
     const link=z.object({sourceId:id,targetId:id,kind:linkKinds}).parse(req.body);
-    check(link.sourceId===ticket.id||link.targetId===ticket.id,404,"Link not found.");
     await db.$transaction(async tx=>{
+      const ticket=await ticketAccess(req.actor,ticketId,true,tx);
+      check(link.sourceId===ticket.id||link.targetId===ticket.id,404,"Link not found.");
       check((await tx.ticketLink.deleteMany({where:link})).count,404,"Link not found.");
       await activity(tx,req.actor.id,"Removed ticket link",link,link.sourceId);
       await activity(tx,req.actor.id,"Removed ticket link",link,link.targetId);
@@ -234,6 +247,7 @@ export function registerTickets(api:Router) {
     const mime=hex.startsWith("89504e470d0a1a0a")?"image/png":hex.startsWith("ffd8ff")?"image/jpeg":hex.startsWith("255044462d")?"application/pdf":null;
     check(mime,415,"Upload a PNG, JPEG, or PDF file.");
     await db.$transaction(async tx=>{
+      await ticketAccess(req.actor,ticketId,true,tx);
       const attachment=await tx.attachment.create({data:{ticketId,name:file.originalname.slice(0,160),mime,data:new Uint8Array(file.buffer),size:file.size}});
       await activity(tx,req.actor.id,"Uploaded attachment",{name:attachment.name},ticketId);
     });
