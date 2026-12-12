@@ -57,19 +57,19 @@ Upload reference: [OWASP file upload guidance](https://cheatsheetseries.owasp.or
 
 | ID | Location | Severity | What's wrong and evidence | Minimal fix |
 | --- | --- | --- | --- | --- |
-| D1 | `src/ticket.tsx:34–41,91–100`, `src/project.tsx:75–81,147–161` | Low | **Source.** Status, priority, assignee, and sprint options are built repeatedly for ticket creation, edit, filters, rows, and bulk actions. Empty labels and value conversions diverge. | Share option builders for IDs and labels and keep permission and presentation decisions with each caller. |
-| D2 | `src/project.tsx:27–43`, `src/api.ts:43–55`, `src/ticket.tsx:56–63` | Low | **Source.** Mutations repeat async handling, validation, rollback, toasts, and invalidation. The board move and reorder paths handle errors and query state differently. | Use targeted TanStack mutation handlers with a common error helper. Keep optimistic behavior local to the affected query. |
-| D3 | `server/tickets.ts:14–18`, `server/workspace.ts:63–64,78–80`, `src/api.ts:59–62`, `src/project.tsx:120,150` | Low | **Source.** Date boundaries and overdue rules are implemented in several places, contributing to B3. | Define a shared calendar policy and reuse the same date and overdue predicates. |
-| D4 | `src/style.css:64–105,109–128,267–284`, `src/orbit.css:19–266,411–452` | Low | **Source.** The base and redesign styles both specify major parts of the sidebar, top bar, project chrome, and mobile sizing. The cascade decides which definitions win. | Consolidate structural rules in one stylesheet and keep theme and motion tokens separate. |
+| D1 | `src/ticket-options.tsx` | Low | **Resolved.** Ticket forms, rows, filters and bulk controls share option rendering and ID conversion. | Callers retain their empty labels and permission rules. |
+| D2 | `src/api.ts`, `src/project.tsx` | Low | **Resolved.** Ticket updates share revision handling and error formatting. Board moves and reorders share a query rollback helper. | The interrupted drag regression passed. |
+| D3 | `shared/due.ts` | Low | **Resolved.** The API, reminder lookup and browser share the UTC calendar policy. | Completed-ticket and UTC boundary regressions passed. |
+| D4 | `src/style.css`, `src/orbit.css` | Low | **Resolved.** Layout and breakpoint rules are consolidated in the base stylesheet. Theme and motion rules live in Orbit styles. | Compared 164 elements at widths of 1280, 954 and 390 pixels with no differences in measured styles or geometry. |
 
 ## Oversized files/functions
 
 | ID | Location | Severity | What's wrong and evidence | Minimal fix |
 | --- | --- | --- | --- | --- |
-| O1 | `server/tickets.ts:68–247` | Medium | **Source.** One registration function owns ticket reads/writes, exports, ordering, comments, links, watches, and attachment storage, with different scope and mutation rules. | Extract comment, link, attachment, and export route registration into focused modules while retaining the shared guards. |
-| O2 | `src/shell.tsx:45–125` | Medium | **Source.** Workspace owns project context, navigation, keyboard bindings, account, notifications, routing, and modal state. Dense inline JSX makes interactions such as B9 difficult to review. | Pull out the sidebar, top-bar menus, and keyboard hook. Keep the router and active-project state in Workspace. |
-| O3 | `src/project.tsx:15–70`, `src/ticket.tsx:56–104` | Medium | **Source.** ProjectView combines filtering, pagination, optimistic mutations, selection, and both display modes. TicketContent combines properties, editor, links, attachments, and activity. Many lines contain entire control groups. | Extract the filter/pagination controller and ticket property panel, keeping one source of truth for each state group. |
-| O4 | `src/orbit.css:1–453`, `src/views.tsx:8–102` | Low | **Source.** The stylesheet contains the rail, toolbar, project artwork, and interaction animations. The views module contains six separate screens and densely packed forms. | Split by stable UI or route ownership, and format multiline JSX before extracting further abstractions. |
+| O1 | `server/ticket-discussion.ts`, `server/ticket-files.ts` | Medium | **Resolved.** Comments, watches, links, exports and attachments have focused registration functions. | The API matrix and upload suite passed with the existing authorization guards. |
+| O2 | `src/shell.tsx` | Medium | **Resolved.** Workspace delegates keyboard shortcuts, sidebar navigation and account and notification menus. | Mobile navigation and account focus regressions passed. |
+| O3 | `src/project.tsx`, `src/ticket.tsx` | Medium | **Resolved.** Project queries and pagination use a shared controller. Ticket properties, relationships, attachments and updates have separate components. | ProjectView and TicketContent each fit within 200 lines. |
+| O4 | `src/orbit-art.css`, `src/views.tsx`, `src/settings.tsx` | Low | **Resolved.** Artwork has its own stylesheet. Settings and administration are separate from the work and reporting views. | Existing route exports and browser workflows were verified. |
 
 ## Performance
 
