@@ -1,4 +1,4 @@
-import { overdueWhere } from "../shared/due";
+import { overdueWhere, utcToday } from "../shared/due";
 import type { Router } from "express";
 import { mentionedEmails } from "../shared/mentions";
 import { z } from "zod";
@@ -83,7 +83,7 @@ export function registerWorkspace(api:Router) {
   });
   api.get("/notifications",async(req,res)=>{
     const userId=req.actor.id, access=scope(req.actor), now=new Date();
-    const due=await db.ticket.findMany({where:{assigneeId:userId,status:{not:"Done"},dueDate:{gte:new Date(now.toISOString().slice(0,10)),lte:new Date(+now+3*86_400_000)},project:{...access,archived:false}},select:{id:true,title:true,dueDate:true},take:100});
+    const due=await db.ticket.findMany({where:{assigneeId:userId,status:{not:"Done"},dueDate:{gte:new Date(utcToday(now)),lte:new Date(+now+3*86_400_000)},project:{...access,archived:false}},select:{id:true,title:true,dueDate:true},take:100});
     for(const ticket of due) await notify(db,ticket.id,[userId],"due",ticket.title+" is due soon",undefined,"due:"+ticket.id+":"+ticket.dueDate?.toISOString());
     const where={userId,ticket:{project:access}}, page=takePage(req.query.page);
     const [items,unread]=await Promise.all([db.notice.findMany({where,orderBy:{id:"desc"},skip:(page-1)*30,take:31}),db.notice.count({where:{...where,read:false}})]);

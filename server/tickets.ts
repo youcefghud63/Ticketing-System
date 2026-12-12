@@ -1,17 +1,14 @@
 import { overdueWhere, utcToday } from "../shared/due";
-import type { Request, Router } from "express";
-import { mentionedEmails } from "../shared/mentions";
+import type { Router } from "express";
 import type { Prisma } from "../generated/prisma/client";
-import { attachmentMime, attachmentName } from "./attachment-validation";
-import { attachmentQuota, receiveUpload, reserveUpload, uploadRateLimit } from "./upload-limits";
+import { registerComments, registerLinks, registerWatches } from "./ticket-discussion";
+import { registerAttachments, registerTicketExport } from "./ticket-files";
 import { z } from "zod";
 import { filterInput, id, ticketInput, ticketPatch, type Filters } from "../shared/model";
 import { activity, check, db, editors, notify, param, person, projectAccess, scope, takePage, ticketAccess, ticketRelations, type Tx } from "./core";
 
 const patchInput=ticketPatch;
 type Patch=z.infer<typeof patchInput>;
-const commentInput=z.object({body:z.string().trim().min(1).max(12000)});
-const linkKinds=z.enum(["blocks","blocked by","relates to"]);
 
 export function filtersWhere(filters:Filters):Prisma.TicketWhereInput {
   const {labelId,due,...fields}=filters;
@@ -56,16 +53,7 @@ async function updateTicket(tx:Tx,ticketId:number,projectId:number,input:Patch,a
   if(changes.status) await notify(tx,ticketId,[...previous.watches.map(w=>w.userId),previous.reporterId,...(updated.assigneeId?[updated.assigneeId]:[])],"status",updated.title+" moved to "+updated.status,actorId);
   return updated;
 }
-async function mentions(tx:Tx,ticketId:number,body:string,actorId:number) {
-  const emails=mentionedEmails(body);
-  const users=await tx.user.findMany({where:{email:{in:emails}},select:{id:true}});
-  await notify(tx,ticketId,users.map(user=>user.id),"mention","Mentioned you in a comment",actorId);
-}
-function csv(value:unknown) {
-  let str=String(value ?? "");
-  if(/^[\s]*[=+@-]|^[\t\r\n]/.test(str)) str="'"+str;
-  return '"'+str.replaceAll('"','""')+'"';
-}
+
 export function registerTickets(api:Router) {
   api.get("/projects/:projectId/tickets",async(req,res)=>{
     const projectId=param(req.params.projectId);
@@ -87,19 +75,7 @@ export function registerTickets(api:Router) {
     const items=rows.slice(0,50);
     res.json({items,nextCursor:rows.length>50?items[49].id:null});
   });
-  api.get("/projects/:projectId/export",async(req,res)=>{
-    const project=await projectAccess(req.actor,param(req.params.projectId));
-    res.set({"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="'+project.key+'.csv"'});
-    res.write("ID,Title,Description,Type,Status,Priority,Assignee,Reporter,Labels,Due date,Estimate\r\n");
-    let cursor=0;
-    while(!res.destroyed) {
-      const batch=await db.ticket.findMany({where:{projectId:project.id,id:{gt:cursor},project:scope(req.actor)},include:ticketRelations,orderBy:{id:"asc"},take:200});
-      if(!batch.length) break;
-      for(const item of batch) res.write([project.key+"-"+item.number,item.title,item.description,item.type,item.status,item.priority,item.assignee?.name,item.reporter.name,item.labels.map(l=>l.name).join("; "),item.dueDate?.toISOString().slice(0,10),item.estimate].map(csv).join(",")+"\r\n");
-      cursor=batch[batch.length-1].id;
-    }
-    res.end();
-  });
+  registerTicketExport(api);
   api.post("/projects/:projectId/tickets",async(req,res)=>{
     const projectId=param(req.params.projectId);
     const input=ticketInput.parse(req.body);
@@ -173,133 +149,8 @@ export function registerTickets(api:Router) {
     });
     res.sendStatus(204);
   });
-  api.post("/tickets/:ticketId/comments",async(req,res)=>{
-    editors(req);
-    const ticketId=param(req.params.ticketId);
-    const {body}=commentInput.parse(req.body);
-    const comment=await db.$transaction(async tx=>{
-      await ticketAccess(req.actor,ticketId,true,tx);
-      const result=await tx.comment.create({data:{body,ticketId,authorId:req.actor.id},include:{author:{select:person}}});
-      const watches=await tx.watch.findMany({where:{ticketId}});
-      await notify(tx,ticketId,watches.map(w=>w.userId),"comment","A watched ticket has a new comment",req.actor.id);
-      await mentions(tx,ticketId,body,req.actor.id);
-      await activity(tx,req.actor.id,"Added comment",{commentId:result.id},ticketId);
-      return result;
-    });
-    res.status(201).json(comment);
-  });
-  async function ownedComment(tx:Tx,req:Request,ticketId:number) {
-    editors(req);
-    await ticketAccess(req.actor,ticketId,true,tx);
-    const id=param(req.params.commentId);
-    const comment=await tx.comment.findFirst({where:{id,ticketId}});
-    check(comment,404,"Comment not found.");
-    check(comment.authorId===req.actor.id || req.actor.role==="Admin",403,"Only the author or an admin can manage this comment.");
-    return id;
-  }
-  api.route("/tickets/:ticketId/comments/:commentId").patch(async(req,res)=>{
-    const ticketId=param(req.params.ticketId);
-    await db.$transaction(async tx=>{
-      const id=await ownedComment(tx,req,ticketId);
-      const {body}=commentInput.parse(req.body);
-      await tx.comment.update({where:{id},data:{body}});
-      await mentions(tx,ticketId,body,req.actor.id);
-      await activity(tx,req.actor.id,"Edited comment",{commentId:id},ticketId);
-    });
-    res.sendStatus(204);
-  }).delete(async(req,res)=>{
-    const ticketId=param(req.params.ticketId);
-    await db.$transaction(async tx=>{
-      const id=await ownedComment(tx,req,ticketId);
-      await tx.comment.delete({where:{id}});
-      await activity(tx,req.actor.id,"Deleted comment",{commentId:id},ticketId);
-    });
-    res.sendStatus(204);
-  });
-  api.put("/tickets/:ticketId/watch",async(req,res)=>{
-    editors(req);
-    const ticketId=param(req.params.ticketId);
-    const {enabled}=z.object({enabled:z.boolean()}).parse(req.body);
-    const key={ticketId,userId:req.actor.id};
-    await db.$transaction(async tx=>{
-      await ticketAccess(req.actor,ticketId,true,tx);
-      const existing=await tx.watch.findUnique({where:{ticketId_userId:key}});
-      if(enabled===!!existing)return;
-      if(enabled) await tx.watch.create({data:key});
-      else await tx.watch.delete({where:{ticketId_userId:key}});
-      await activity(tx,req.actor.id,enabled?"Started watching":"Stopped watching",{userId:req.actor.id},ticketId);
-    });
-    res.sendStatus(204);
-  });
-  api.route("/tickets/:ticketId/links").post(async(req,res)=>{
-    editors(req);
-    const sourceId=param(req.params.ticketId);
-    const {targetId,kind}=z.object({targetId:id,kind:linkKinds}).parse(req.body);
-    await db.$transaction(async tx=>{
-      const source=await ticketAccess(req.actor,sourceId,true,tx);
-      check(targetId!==source.id && await tx.ticket.findFirst({where:{id:targetId,projectId:source.projectId}}),400,"Select another ticket in this project.");
-      const link=kind==="blocked by"?{sourceId:targetId,targetId:source.id,kind:"blocks"}:
-        kind==="relates to"?{sourceId:Math.min(source.id,targetId),targetId:Math.max(source.id,targetId),kind}:
-        {sourceId:source.id,targetId,kind};
-      await tx.ticketLink.create({data:link});
-      await activity(tx,req.actor.id,"Linked ticket",{targetId,kind},source.id);
-      await activity(tx,req.actor.id,"Linked ticket",{targetId:source.id,kind:kind==="blocks"?"blocked by":kind==="blocked by"?"blocks":kind},targetId);
-    });
-    res.sendStatus(204);
-  }).delete(async(req,res)=>{
-    editors(req);
-    const ticketId=param(req.params.ticketId);
-    const link=z.object({sourceId:id,targetId:id,kind:linkKinds}).parse(req.body);
-    await db.$transaction(async tx=>{
-      const ticket=await ticketAccess(req.actor,ticketId,true,tx);
-      check(link.sourceId===ticket.id||link.targetId===ticket.id,404,"Link not found.");
-      check((await tx.ticketLink.deleteMany({where:link})).count,404,"Link not found.");
-      await activity(tx,req.actor.id,"Removed ticket link",link,link.sourceId);
-      await activity(tx,req.actor.id,"Removed ticket link",link,link.targetId);
-    });
-    res.sendStatus(204);
-  });
-  api.post("/tickets/:ticketId/attachments",async(req,_res,next)=>{
-    editors(req);
-    await ticketAccess(req.actor,param(req.params.ticketId),true);
-    next();
-  },uploadRateLimit,async(req,res)=>{
-    const release=reserveUpload(req.actor.id);
-    try {
-      await receiveUpload(req,res);
-      const ticketId=param(req.params.ticketId),file=req.file;
-      check(file,400,"Choose a file to upload.");
-      const mime=await attachmentMime(file.buffer);
-      check(mime,415,"Upload a valid PNG, JPEG, or PDF file. Images must be 16 megapixels or smaller.");
-      check(file.mimetype==="application/octet-stream" || file.mimetype===mime,415,"The declared file type does not match the attachment.");
-      if(res.destroyed)return;
-      await db.$transaction(async tx=>{
-        const ticket=await ticketAccess(req.actor,ticketId,true,tx);
-        const usage=await tx.attachment.aggregate({_sum:{size:true},where:{ticket:{projectId:ticket.projectId}}});
-        check((usage._sum.size??0)+file.size<=attachmentQuota,413,"This project has reached its attachment storage limit.");
-        const attachment=await tx.attachment.create({data:{ticketId,name:attachmentName(file.originalname,mime),mime,data:new Uint8Array(file.buffer),size:file.size}});
-        await activity(tx,req.actor.id,"Uploaded attachment",{name:attachment.name},ticketId);
-      });
-      res.sendStatus(204);
-    } finally {
-      release();
-    }
-  });
-  api.delete("/attachments/:attachmentId",async(req,res)=>{
-    editors(req);
-    const id=param(req.params.attachmentId);
-    await db.$transaction(async tx=>{
-      const file=await tx.attachment.findFirst({where:{id,ticket:{project:scope(req.actor)}},select:{ticketId:true,name:true}});
-      check(file,404,"Attachment not found.");
-      await ticketAccess(req.actor,file.ticketId,true,tx);
-      await tx.attachment.delete({where:{id}});
-      await activity(tx,req.actor.id,"Removed attachment",{attachmentId:id,name:file.name},file.ticketId);
-    });
-    res.sendStatus(204);
-  });
-  api.get("/attachments/:attachmentId",async(req,res)=>{
-    const file=await db.attachment.findFirst({where:{id:param(req.params.attachmentId),ticket:{project:scope(req.actor)}}});
-    check(file,404,"Attachment not found.");
-    res.attachment(attachmentName(file.name,file.mime)).type(file.mime).send(Buffer.from(file.data));
-  });
+  registerComments(api);
+  registerWatches(api);
+  registerLinks(api);
+  registerAttachments(api);
 }
